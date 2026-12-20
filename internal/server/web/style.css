@@ -46,8 +46,12 @@ button, input { font: inherit; color: inherit; }
 }
 
 .brand .logo {
-  color: var(--accent);
-  margin-right: 4px;
+  width: 26px;
+  height: 26px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 7px;
+  display: inline-block;
 }
 
 .search {
@@ -274,7 +278,7 @@ button, input { font: inherit; color: inherit; }
 
 .queue-list li {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto 22px;
   gap: 10px;
   align-items: center;
   padding: 8px 10px;
@@ -298,6 +302,8 @@ button, input { font: inherit; color: inherit; }
 .queue-list .q-title { font-weight: 550; font-size: 13px; }
 .queue-list .q-artist { font-size: 11px; color: var(--muted); }
 .queue-list .q-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.queue-list .q-open { display: flex; justify-content: flex-end; }
+.queue-list li:hover .open-folder { opacity: 1; }
 .queue-list li.none { display: block; color: var(--muted); cursor: default; padding: 14px 6px; text-align: center; }
 .queue-list li.none:hover { background: transparent; }
 

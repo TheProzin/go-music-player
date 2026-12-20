@@ -145,3 +145,9 @@ O pacote desktop inclui um launcher que sobe o servidor e abre a UI no
 navegador. A configuração fica em `~/.config/go-music-player/config.json` e a
 biblioteca em `~/.local/share/go-music-player/library.db`. Também é possível
 chamar `./package.sh [deb|appimage|all]` diretamente.
+
+## Créditos
+
+O ícone usa a arte **"DJ Gopher with Musical Notes"**, adicionada ao projeto.
+Por ser derivada do Gopher original, mantém-se o crédito a **Renée French**
+(licença [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).

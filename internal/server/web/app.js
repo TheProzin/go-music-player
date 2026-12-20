@@ -572,7 +572,8 @@ function appendQueue() {
         <span class="q-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title || '—')}</span>
         <span class="q-artist${t.artist ? ' link' : ''}" data-role="artist">${escapeHtml(t.artist || '')}</span>
       </span>
-      <span class="q-time">${fmtDuration(t.duration_ms)}</span>`;
+      <span class="q-time">${fmtDuration(t.duration_ms)}</span>
+      <span class="q-open"><button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button></span>`;
     frag.appendChild(li);
   }
   ul.appendChild(frag);
@@ -732,6 +733,11 @@ $('list').addEventListener('click', (e) => {
 $('npQueueList').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-pos]');
   if (!li) return;
+  if (e.target.closest('[data-action="open"]')) {
+    const t = state.queue[Number(li.dataset.pos)];
+    if (t) openInFolder(t.id);
+    return;
+  }
   const role = e.target.closest('[data-role]');
   if (role) {
     const t = state.queue[Number(li.dataset.pos)];
