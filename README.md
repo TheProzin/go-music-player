@@ -85,14 +85,30 @@ Flags (todas sobrepõem o `config.json` quando informadas):
 | `-db`      | `db`     | arquivo SQLite                         |
 | `-dir`     | `dirs`   | diretório único (em vez de `dirs`)     |
 | `-ffprobe` | `ffprobe`| `auto`, `off` ou caminho do `ffprobe`  |
+| `-tray`    | —        | ícone na bandeja (`-tray=false` desliga) |
 
 Formatos: mp3, flac, m4a/mp4/aac, ogg/oga/opus, wav, wma, aiff, webm.
+
+### Ícone na bandeja e aba única
+
+O `serve` publica um ícone na bandeja do sistema (StatusNotifierItem/D-Bus) com o
+menu **Abrir no navegador** e **Fechar go-music-player** — dá para encerrar o
+servidor pelo ícone, sem linha de comando. Use `-tray=false` (ou
+`GO_TRAY_DISABLED=1`) para desligar.
+
+Enquanto a aba está aberta, a interface manda heartbeat para `/api/ui/*`. O
+launcher dos pacotes consulta `/api/ui/open-intent` e **não abre uma segunda aba**
+se a aplicação já estiver aberta (só avisa e faz a aba existente piscar o título).
+Se o servidor já estiver rodando, o launcher também não inicia outro processo.
 
 ## API
 
 | método | rota                | descrição                          |
 |--------|---------------------|------------------------------------|
 | GET    | `/api/status`       | estatísticas + estado do scan      |
+| GET    | `/api/ui/open-intent` | `open`/`skip` (aba já aberta?)   |
+| POST   | `/api/ui/ping`      | heartbeat da aba                   |
+| GET    | `/api/ui/state`     | abas ativas / pedido de foco       |
 | GET    | `/api/library`      | artistas e álbuns                  |
 | GET    | `/api/tracks`       | faixas (`q`, `field`, `artist`, `album`, `limit`, `offset`) |
 | GET    | `/api/tracks/{id}`  | metadados de uma faixa             |

@@ -44,28 +44,66 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/go-music-player"
 mkdir -p "$CONFIG_DIR" "$DATA_DIR"
 CONFIG="$CONFIG_DIR/config.json"
 
+WINDOW_TITLE="go-music-player"
 OPEN_URL="http://127.0.0.1:7080"
 if [ -f "$CONFIG" ]; then
 	addr="$(sed -n 's/.*"addr"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONFIG" | head -n1)"
 	[ -n "$addr" ] && OPEN_URL="http://$addr"
 fi
 
-# Espera o servidor subir e abre o navegador.
-(
-	i=0
-	while [ "$i" -lt 80 ]; do
-		if command -v curl >/dev/null 2>&1 && curl -sf "$OPEN_URL/api/status" >/dev/null 2>&1; then
-			if command -v xdg-open >/dev/null 2>&1; then
-				xdg-open "$OPEN_URL" >/dev/null 2>&1 || true
-			fi
-			break
-		fi
-		i=$((i + 1))
-		sleep 0.25
-	done
-) &
+focus_window() {
+	[ -n "${DISPLAY:-}" ] || return 1
+	if command -v xdotool >/dev/null 2>&1; then
+		for id in $(xdotool search --onlyvisible --name "$WINDOW_TITLE" 2>/dev/null || true); do
+			xdotool windowactivate --sync "$id" >/dev/null 2>&1 && return 0
+		done
+	fi
+	if command -v wmctrl >/dev/null 2>&1; then
+		wmctrl -a "$WINDOW_TITLE" >/dev/null 2>&1 && return 0
+	fi
+	return 1
+}
 
-exec "$BIN" serve -config "$CONFIG" -db "$DATA_DIR/library.db"
+open_tab() {
+	if command -v xdg-open >/dev/null 2>&1; then
+		xdg-open "$OPEN_URL" >/dev/null 2>&1 || true
+	elif command -v gio >/dev/null 2>&1; then
+		gio open "$OPEN_URL" >/dev/null 2>&1 || true
+	fi
+}
+
+if command -v curl >/dev/null 2>&1; then
+	# Ja existe um go-music-player rodando? Entao nao inicia outro processo.
+	INTENT="$(curl -sf --max-time 2 "$OPEN_URL/api/ui/open-intent" 2>/dev/null || true)"
+	case "$INTENT" in
+	skip)
+		# A interface ja esta aberta numa aba: foca a janela em vez de duplicar.
+		if ! focus_window && command -v notify-send >/dev/null 2>&1; then
+			notify-send -a go-music-player "go-music-player" "Já está aberto na aba do navegador." >/dev/null 2>&1 || true
+		fi
+		exit 0
+		;;
+	open)
+		open_tab
+		exit 0
+		;;
+	esac
+
+	# Servidor ainda nao responde: sobe e abre a aba quando ele estiver pronto.
+	(
+		i=0
+		while [ "$i" -lt 80 ]; do
+			if curl -sf --max-time 2 "$OPEN_URL/api/ui/state" >/dev/null 2>&1; then
+				open_tab
+				break
+			fi
+			i=$((i + 1))
+			sleep 0.25
+		done
+	) &
+fi
+
+exec "$BIN" serve -config "$CONFIG" -db "$DATA_DIR/library.db" "$@"
 EOF
 	chmod 755 "$dest"
 }

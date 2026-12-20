@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"go-music-player/internal/scanner"
 	"go-music-player/internal/server"
 	"go-music-player/internal/store"
+	"go-music-player/internal/tray"
 )
 
 const version = "0.1.0"
@@ -47,7 +52,7 @@ func usage() {
 	fmt.Print(`go-music-player — servidor de música em Go
 
 Uso:
-  go-music-player serve [-config ./config.json] [-addr ...] [-db ...] [-dir ...] [-ffprobe ...]
+  go-music-player serve [-config ./config.json] [-addr ...] [-db ...] [-dir ...] [-ffprobe ...] [-tray=false]
   go-music-player scan  [-config ./config.json] [-db ...] [-dir ...] [-ffprobe ...]
   go-music-player version
 
@@ -120,6 +125,7 @@ func cmdServe(args []string) {
 	dbPath := fs.String("db", "", "arquivo SQLite (sobrepõe config)")
 	dir := fs.String("dir", "", "diretório único da biblioteca (sobrepõe config.dirs)")
 	ffprobe := fs.String("ffprobe", "", "ffprobe: auto, off ou caminho (sobrepõe config)")
+	useTray := fs.Bool("tray", true, "ícone na bandeja do sistema (use -tray=false para desligar)")
 	_ = fs.Parse(args)
 
 	cfg := loadConfig(*configPath)
@@ -142,21 +148,111 @@ func cmdServe(args []string) {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	// Instância única: se a porta já está ocupada, sai sem derrubar nada.
+	ln, err := net.Listen("tcp", addrValue)
+	if err != nil {
+		if isAddrInUse(err) {
+			log.Printf("go-music-player já está rodando em http://%s — nada a fazer", addrValue)
+			return
+		}
+		log.Fatalf("servidor: %v", err)
+	}
+
 	go func() {
 		log.Printf("go-music-player %s ouvindo em http://%s (biblioteca: %s)", version, addrValue, strings.Join(dirs, ", "))
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("servidor: %v", err)
 		}
 	}()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(ctx)
+	quitCh := make(chan struct{})
+	var quitOnce sync.Once
+	quit := func() { quitOnce.Do(func() { close(quitCh) }) }
+
+	if *useTray {
+		url := "http://" + addrValue
+		tr, err := tray.Start(tray.Options{
+			ID:      "go-music-player",
+			Title:   "go-music-player",
+			Tooltip: url,
+			Menu: []tray.MenuItem{
+				{ID: 1, Label: "Abrir no navegador"},
+				{ID: 2, Separator: true},
+				{ID: 3, Label: "Fechar go-music-player"},
+			},
+			OnActivate: func() { focusOrOpen(url, "go-music-player") },
+			OnClick: func(id int32) {
+				switch id {
+				case 1:
+					focusOrOpen(url, "go-music-player")
+				case 3:
+					log.Println("fechando pelo ícone da bandeja")
+					quit()
+				}
+			},
+		})
+		if err != nil {
+			log.Printf("bandeja: %v (use -tray=false para silenciar)", err)
+		} else {
+			defer tr.Stop()
+		}
+	}
+
+	select {
+	case <-stop:
+	case <-quitCh:
+	}
+
+	// Fecha na hora. Um Shutdown gracioso esperaria as conexões SSE abertas
+	// pelo navegador, fazendo o "Fechar" da bandeja parecer não funcionar.
+	_ = httpSrv.Close()
 	log.Println("encerrado")
+}
+
+// focusOrOpen foca a aba já aberta; se não houver nenhuma, abre o navegador.
+func focusOrOpen(baseURL, windowTitle string) {
+	if focusTab(baseURL) {
+		if !tray.FocusWindow(windowTitle) {
+			log.Printf("aba já aberta: pedi para ela piscar o título (janela do navegador não localizada)")
+		}
+		return
+	}
+	openBrowser(baseURL)
+}
+
+// openBrowser abre a interface no navegador padrão (sem bloquear).
+func openBrowser(url string) {
+	if err := tray.OpenURL(url); err != nil {
+		log.Printf("não foi possível abrir o navegador: %v", err)
+	}
+}
+
+// focusTab sinaliza as abas abertas a focarem/piscarem o título.
+func focusTab(baseURL string) bool {
+	c := &http.Client{Timeout: 2 * time.Second}
+	defer c.CloseIdleConnections()
+	res, err := c.Post(baseURL+"/api/ui/focus", "application/json", nil)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var v struct {
+		Delivered int `json:"delivered"`
+	}
+	if json.NewDecoder(res.Body).Decode(&v) != nil {
+		return false
+	}
+	return v.Delivered > 0
+}
+
+func isAddrInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "address already in use")
 }
 
 func cmdScan(args []string) {

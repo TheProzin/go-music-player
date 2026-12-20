@@ -66,6 +66,10 @@ type Server struct {
 	scanning bool
 	progress scanner.Progress
 	cancel   context.CancelFunc
+
+	// ui rastreia as abas do navegador (ver presence.go).
+	ui     *uiPresence
+	uiOnce sync.Once
 }
 
 func New(st *store.Store, cfg config.Config, configPath string) *Server {
@@ -115,6 +119,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config", s.handleConfigGet)
 	mux.HandleFunc("PUT /api/config", s.handleConfigUpdate)
 	mux.HandleFunc("GET /api/browse", s.handleBrowse)
+
+	// Presença das abas: evita abrir uma segunda aba duplicada.
+	mux.HandleFunc("POST /api/ui/ping", s.handleUIPing)
+	mux.HandleFunc("POST /api/ui/leave", s.handleUILeave)
+	mux.HandleFunc("GET /api/ui/state", s.handleUIState)
+	mux.HandleFunc("POST /api/ui/focus", s.handleUIFocus)
+	mux.HandleFunc("GET /api/ui/focus-wait", s.handleUIFocusWait)
+	mux.HandleFunc("GET /api/ui/open-intent", s.handleUIOpenIntent)
 
 	sub, _ := fs.Sub(webFS, "web")
 	staticFS := http.StripPrefix("/static/", http.FileServer(http.FS(sub)))
@@ -185,7 +197,7 @@ func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		next.ServeHTTP(w, r)
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/ui/") {
 			log.Printf("%s %s (%s)", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
 		}
 	})
