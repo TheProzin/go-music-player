@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>go-music-player</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">♫</span> go-music-player</div>
+    <div class="search">
+      <select id="searchField" title="Campo de busca" aria-label="Campo de busca">
+        <option value="">Tudo</option>
+        <option value="title">Título</option>
+        <option value="artist">Artista</option>
+        <option value="album">Álbum</option>
+      </select>
+      <input id="q" type="search" placeholder="Buscar…" autocomplete="off" spellcheck="false">
+    </div>
+    <button id="scanBtn" class="btn">Escanear</button>
+    <button id="configBtn" class="btn icon" title="Configuração">⚙</button>
+    <span id="scanInfo" class="scan-info"></span>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div id="stats" class="stats">carregando…</div>
+      <div class="group">
+        <div class="group-title">Artistas</div>
+        <ul id="artists" class="filter-list"></ul>
+      </div>
+      <div class="group">
+        <div class="group-title">Álbuns</div>
+        <ul id="albums" class="filter-list albums"></ul>
+      </div>
+    </aside>
+
+    <section class="content" id="content">
+      <div id="detail" class="detail" hidden>
+        <button id="detailBack" class="detail-back">← Biblioteca</button>
+        <div class="detail-head">
+          <div class="detail-cover" id="detailCover"></div>
+          <div class="detail-info">
+            <div class="detail-kind" id="detailKind">Álbum</div>
+            <h1 id="detailTitle"></h1>
+            <div id="detailMeta" class="detail-meta"></div>
+            <div class="detail-actions">
+              <button id="detailPlay" class="btn primary">▶ Tocar</button>
+              <button id="detailShuffle" class="btn">Aleatório</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="crumb" id="crumb">Biblioteca</div>
+      <div class="track-head">
+        <span class="c-num">#</span>
+        <span class="c-title">Título</span>
+        <span class="c-artist">Artista</span>
+        <span class="c-album">Álbum</span>
+        <span class="c-time">Duração</span>
+        <span class="c-open"></span>
+      </div>
+      <div id="list" class="track-list"></div>
+      <div id="empty" class="empty" hidden>
+        Nenhuma faixa encontrada. Abra <code>⚙ Configuração</code>, adicione as pastas e clique em Escanear.
+      </div>
+    </section>
+  </main>
+
+  <footer class="player">
+    <div class="now" id="nowBar" title="Abrir player">
+      <div class="cover" id="coverWrap"><img id="cover" alt="" decoding="async"></div>
+      <div class="now-meta">
+        <div id="nowTitle" class="now-title">Nada tocando</div>
+        <div id="nowArtist" class="now-artist"></div>
+      </div>
+    </div>
+    <div class="center">
+      <div class="controls">
+        <button id="shuffle" class="ctrl" title="Modo aleatório" aria-label="Modo aleatório">
+          <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+        </button>
+        <button id="prev" class="ctrl" title="Anterior" aria-label="Anterior">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        </button>
+        <button id="playPause" class="ctrl play" title="Play/Pause" aria-label="Play/Pause">
+          <svg class="ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <button id="next" class="ctrl" title="Próxima" aria-label="Próxima">
+          <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/></svg>
+        </button>
+      </div>
+      <div class="seek">
+        <span id="cur">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+        <span id="dur">0:00</span>
+      </div>
+    </div>
+    <div class="volume">
+      <span>🔊</span>
+      <input id="vol" type="range" min="0" max="100" value="100">
+    </div>
+    <audio id="audio" preload="metadata"></audio>
+  </footer>
+
+  <div id="nowView" class="now-view" hidden>
+    <button id="nowClose" class="now-close" title="Fechar">✕</button>
+    <section class="np-main">
+      <div class="np-art">
+        <img id="npCover" alt="" decoding="async">
+        <span class="np-art-placeholder">♫</span>
+      </div>
+      <div class="np-meta">
+        <div id="npTitle" class="np-title">Nada tocando</div>
+        <div id="npArtist" class="np-artist link"></div>
+        <div id="npAlbum" class="np-album link"></div>
+      </div>
+      <div class="np-seek">
+        <span id="npCur">0:00</span>
+        <input id="npSeek" type="range" min="0" max="1000" value="0" step="1">
+        <span id="npDur">0:00</span>
+      </div>
+      <div class="np-controls">
+        <button id="npShuffle" class="ctrl" title="Modo aleatório" aria-label="Modo aleatório">
+          <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+        </button>
+        <button id="npPrev" class="ctrl" title="Anterior" aria-label="Anterior">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        </button>
+        <button id="npPlay" class="ctrl play" title="Play/Pause" aria-label="Play/Pause">
+          <svg class="ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="ico-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+        </button>
+        <button id="npNext" class="ctrl" title="Próxima" aria-label="Próxima">
+          <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/></svg>
+        </button>
+      </div>
+    </section>
+    <aside class="np-queue">
+      <div class="np-queue-head">
+        <span>Fila de reprodução</span>
+        <span id="npQueueCount" class="muted"></span>
+      </div>
+      <ul id="npQueueList" class="queue-list"></ul>
+    </aside>
+  </div>
+
+  <div id="configModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Configuração</h2>
+        <button id="configClose" class="ctrl" title="Fechar">✕</button>
+      </div>
+
+      <div class="field">
+        <label>Pastas da biblioteca</label>
+        <ul id="dirList" class="dir-list"></ul>
+        <div class="dir-add">
+          <input id="dirInput" type="text" placeholder="/caminho/da/pasta ou ~/Músicas" spellcheck="false" autocomplete="off">
+          <button id="dirAddBtn" class="btn">Adicionar</button>
+        </div>
+        <button id="dirBrowseBtn" class="btn browse-open">📁 Procurar pasta…</button>
+
+        <div id="browsePanel" class="browse-panel" hidden>
+          <div class="browse-head">
+            <button id="browseUp" class="btn small" title="Subir um nível">↑</button>
+            <div id="browseCrumbs" class="browse-crumbs"></div>
+            <button id="browseHome" class="btn small" title="Início">~</button>
+          </div>
+          <ul id="browseList" class="browse-list"></ul>
+          <div class="browse-hint">Clique numa pasta para entrar; use ✓ para adicioná-la.</div>
+          <div class="browse-actions">
+            <button id="browseCancel" class="btn">Cancelar</button>
+            <button id="browseSelect" class="btn primary">Adicionar esta pasta</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="ffprobeInput">ffprobe (duração)</label>
+        <input id="ffprobeInput" type="text" placeholder="auto, off ou caminho" spellcheck="false" autocomplete="off">
+        <small class="muted">Use <code>auto</code> ou <code>off</code> para desligar.</small>
+      </div>
+
+      <div id="configInfo" class="muted config-info"></div>
+      <div id="configMsg" class="config-msg" hidden></div>
+
+      <div class="modal-actions">
+        <button id="configCancel" class="btn">Cancelar</button>
+        <button id="configSave" class="btn primary">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

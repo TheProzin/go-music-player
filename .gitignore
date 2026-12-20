@@ -1,0 +1,9 @@
+/bin
+/dist
+/config.json
+*.db
+*.db-shm
+*.db-wal
+*.test
+*.out
+.env
