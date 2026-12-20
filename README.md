@@ -1,5 +1,9 @@
 # go-music-player
 
+<p align="center">
+  <img src="assets/icon.png" width="180" alt="Gopher músico">
+</p>
+
 Player de música com servidor em Go, no mesmo estilo do `go-ocm`: **um único
 binário**, SQLite para a biblioteca, UI web servida pelo próprio processo e
 streaming HTTP com suporte a `Range`.
