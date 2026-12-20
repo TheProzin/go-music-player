@@ -214,10 +214,10 @@ func cmdServe(args []string) {
 
 // focusOrOpen foca a aba já aberta; se não houver nenhuma, abre o navegador.
 func focusOrOpen(baseURL, windowTitle string) {
-	if focusTab(baseURL) {
-		if !tray.FocusWindow(windowTitle) {
-			log.Printf("aba já aberta: pedi para ela piscar o título (janela do navegador não localizada)")
-		}
+	// Se existe aba e conseguimos trazer a janela para frente, só foca. Se a
+	// janela não for encontrada (título dinâmico, outro navegador etc.), abre
+	// uma aba mesmo assim — antes o botão simplesmente não fazia nada.
+	if focusTab(baseURL) && tray.FocusWindow(windowTitle) {
 		return
 	}
 	openBrowser(baseURL)

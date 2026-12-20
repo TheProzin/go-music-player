@@ -88,8 +88,10 @@ func FocusWindow(title string) bool {
 		return false
 	}
 
+	// Sem ancorar no início: o título da janela pode vir prefixado pelo nome
+	// da música ("Faixa — Artista · go-music-player") ou por outro texto.
 	out, err := exec.Command(xdo, "search", "--onlyvisible", "--name",
-		"^"+regexp.QuoteMeta(title)).Output()
+		regexp.QuoteMeta(title)).Output()
 	if err != nil {
 		return false
 	}

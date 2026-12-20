@@ -520,7 +520,7 @@ function updateNow(t) {
       img.removeAttribute('src');
     }
   });
-  document.title = t.title ? `${t.title} — ${t.artist || 'go-music-player'}` : 'go-music-player';
+  document.title = t.title ? `${t.title} — ${t.artist ? t.artist + ' · ' : ''}go-music-player` : 'go-music-player';
   updateMediaSession(t);
 }
 

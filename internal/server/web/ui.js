@@ -34,7 +34,7 @@
     // 1) tenta focar a aba/janela
     try { window.focus(); } catch (_) {}
     // 2) pisca o título para a aba ser encontrada na barra
-    var base = baseTitle;
+    var base = document.title || baseTitle;
     var n = 0;
     var iv = setInterval(function () {
       document.title = (n % 2 ? base : '→ ' + base);
