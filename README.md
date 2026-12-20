@@ -76,6 +76,13 @@ Abra <http://127.0.0.1:7080>. Pelo botão **⚙** você adiciona/remove as pasta
 na tela de configuração (salva direto no `config.json`) e o botão **Escanear**
 dispara o scan pelo navegador e mostra o progresso.
 
+Na mesma tela, **Iniciar com o sistema** cria ou remove
+`${XDG_CONFIG_HOME:-$HOME/.config}/autostart/go-music-player.desktop`. O arquivo
+só é reescrito quando o conteúdo muda (o `mtime` é preservado) e o campo `Exec`
+aponta para `$APPIMAGE`, quando definido, ou para o próprio binário. Executáveis
+em montagens efêmeras (`/tmp/.mount_*`, `/tmp/appimage_extracted_*`) são
+recusados com uma mensagem de erro.
+
 Flags (todas sobrepõem o `config.json` quando informadas):
 
 | flag       | config   | descrição                              |
@@ -119,6 +126,8 @@ Se o servidor já estiver rodando, o launcher também não inicia outro processo
 | GET    | `/api/scan`         | progresso do scan                  |
 | GET    | `/api/config`       | configuração atual                 |
 | PUT    | `/api/config`       | atualiza pastas/`ffprobe` e salva  |
+| GET    | `/api/autostart`    | estado da inicialização automática |
+| POST   | `/api/autostart`    | ativa/desativa (`{"enabled":bool}`) |
 
 ## Consumo de memória (medido)
 

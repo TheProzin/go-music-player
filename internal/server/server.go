@@ -118,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/scan", s.handleScanStatus)
 	mux.HandleFunc("GET /api/config", s.handleConfigGet)
 	mux.HandleFunc("PUT /api/config", s.handleConfigUpdate)
+	mux.HandleFunc("GET /api/autostart", s.handleAutostartGet)
+	mux.HandleFunc("POST /api/autostart", s.handleAutostartSet)
 	mux.HandleFunc("GET /api/browse", s.handleBrowse)
 
 	// Presença das abas: evita abrir uma segunda aba duplicada.

@@ -841,6 +841,50 @@ function updateScanText(p) {
 
 let draftDirs = [];
 
+function renderAutostart(st) {
+  const toggle = $('autostartToggle');
+  const hint = $('autostartHint');
+  const row = toggle.closest('.autostart-row');
+  toggle.checked = !!(st && st.enabled);
+  const available = !!(st && st.available);
+  toggle.disabled = !available;
+  if (row) row.classList.toggle('disabled', !available);
+  if (!st) {
+    hint.textContent = '';
+  } else if (!available) {
+    hint.textContent = st.error || 'Inicialização automática indisponível.';
+  } else {
+    hint.textContent = 'Arquivo: ' + st.path;
+  }
+}
+
+async function loadAutostart() {
+  try {
+    renderAutostart(await api('/api/autostart'));
+  } catch (err) {
+    renderAutostart({ enabled: false, available: false, error: err.message });
+  }
+}
+
+async function toggleAutostart() {
+  const toggle = $('autostartToggle');
+  const want = toggle.checked;
+  toggle.disabled = true;
+  try {
+    const st = await api('/api/autostart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: want }),
+    });
+    renderAutostart(st);
+    showConfigMsg(want ? 'Iniciar com o sistema ativado.' : 'Iniciar com o sistema desativado.', false);
+  } catch (err) {
+    toggle.checked = !want;
+    showConfigMsg(err.message, true);
+    await loadAutostart();
+  }
+}
+
 async function openConfig() {
   $('configMsg').hidden = true;
   try {
@@ -851,6 +895,7 @@ async function openConfig() {
       `addr: <code>${escapeHtml(cfg.addr || '—')}</code> · db: <code>${escapeHtml(cfg.db || '—')}</code>`;
     renderDirList();
     closeBrowse();
+    await loadAutostart();
     $('configModal').hidden = false;
     $('dirInput').focus();
   } catch (err) {
@@ -1035,6 +1080,7 @@ $('configBtn').addEventListener('click', openConfig);
 $('configClose').addEventListener('click', closeConfig);
 $('configCancel').addEventListener('click', closeConfig);
 $('configSave').addEventListener('click', saveConfig);
+$('autostartToggle').addEventListener('change', toggleAutostart);
 $('dirAddBtn').addEventListener('click', addDir);
 $('dirInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
@@ -1087,6 +1133,7 @@ if ('mediaSession' in navigator) {
 (async function init() {
   audio.volume = 1;
   await loadStatus();
+  await loadAutostart();
   await loadLibrary();
   restoreFromHash();
   await loadTracks();
