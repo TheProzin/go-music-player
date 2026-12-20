@@ -662,6 +662,27 @@ function closeNowView() {
 $('nowBar').addEventListener('click', openNowView);
 $('nowClose').addEventListener('click', closeNowView);
 
+const sidebar = $('sidebar');
+const sidebarBackdrop = $('sidebarBackdrop');
+const menuBtn = $('menuBtn');
+
+function setSidebar(open) {
+  sidebar.classList.toggle('open', open);
+  sidebarBackdrop.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+menuBtn.addEventListener('click', () => setSidebar(!sidebar.classList.contains('open')));
+sidebarBackdrop.addEventListener('click', () => setSidebar(false));
+$('artists').addEventListener('click', () => setSidebar(false));
+$('albums').addEventListener('click', () => setSidebar(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && sidebar.classList.contains('open')) setSidebar(false);
+});
+window.addEventListener('resize', () => {
+  if (window.innerWidth > 820) setSidebar(false);
+});
+
 $('content').addEventListener('scroll', () => {
   const el = $('content');
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) appendTracks();
