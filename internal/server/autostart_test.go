@@ -15,12 +15,24 @@ import (
 	"go-music-player/internal/autostart"
 )
 
+const autostartEnv = "env GO_MUSIC_PLAYER_AUTOSTART=1 "
+
 func desktopEntry(exec string) string {
+	return desktopEntryExec(autostartEnv + exec)
+}
+
+// legacyDesktopEntry replica o .desktop gravado antes da variável de ambiente,
+// com Exec apontando direto para o executável.
+func legacyDesktopEntry(exec string) string {
+	return desktopEntryExec(exec)
+}
+
+func desktopEntryExec(value string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=go-music-player\n" +
 		"Comment=Player de música com servidor e interface web\n" +
-		"Exec=" + exec + "\n" +
+		"Exec=" + value + "\n" +
 		"Terminal=false\n" +
 		"X-GNOME-Autostart-enabled=true\n" +
 		"X-GNOME-Autostart-Delay=3\n"
@@ -163,7 +175,7 @@ func TestAutostartAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lendo .desktop com APPIMAGE: %v", err)
 	}
-	if !strings.Contains(string(data), "Exec="+appImage+"\n") {
+	if !strings.Contains(string(data), "Exec="+autostartEnv+appImage+"\n") {
 		t.Fatalf("Exec do APPIMAGE ausente:\n%s", data)
 	}
 
@@ -192,8 +204,55 @@ func TestAutostartAPI(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: lendo .desktop: %v", ephemeral, err)
 		}
-		if !strings.Contains(string(data), "Exec="+appImage+"\n") {
+		if !strings.Contains(string(data), "Exec="+autostartEnv+appImage+"\n") {
 			t.Fatalf("%s: .desktop foi sobrescrito:\n%s", ephemeral, data)
 		}
+	}
+}
+
+func TestAutostartMigraFormatoAntigo(t *testing.T) {
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	exec := "/opt/apps/go-music-player.AppImage"
+	t.Setenv("APPIMAGE", exec)
+
+	desktopPath := filepath.Join(configHome, "autostart", "go-music-player.desktop")
+	if err := os.MkdirAll(filepath.Dir(desktopPath), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(desktopPath, []byte(legacyDesktopEntry(exec)), 0o644); err != nil {
+		t.Fatalf("gravando .desktop antigo: %v", err)
+	}
+
+	st := autostart.Snapshot()
+	if !st.Enabled {
+		t.Fatalf("enabled = false para o formato antigo: %s", st.Error)
+	}
+	if st.Exec != exec {
+		t.Fatalf("exec = %q, esperado %q", st.Exec, exec)
+	}
+
+	data, err := os.ReadFile(desktopPath)
+	if err != nil {
+		t.Fatalf("lendo .desktop migrado: %v", err)
+	}
+	if got, want := string(data), desktopEntry(exec); got != want {
+		t.Fatalf("conteúdo migrado:\n%s\nesperado:\n%s", got, want)
+	}
+
+	// Já no formato novo, o Snapshot não reescreve o arquivo (mtime preservado).
+	oldTime := time.Unix(1700000000, 0)
+	if err := os.Chtimes(desktopPath, oldTime, oldTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	if st := autostart.Snapshot(); !st.Enabled {
+		t.Fatalf("enabled = false após migrar: %s", st.Error)
+	}
+	info, err := os.Stat(desktopPath)
+	if err != nil {
+		t.Fatalf("stat após migrar: %v", err)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Fatalf("mtime mudou após migrar: %v (esperado %v)", info.ModTime(), oldTime)
 	}
 }

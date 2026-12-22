@@ -81,7 +81,9 @@ Na mesma tela, **Iniciar com o sistema** cria ou remove
 só é reescrito quando o conteúdo muda (o `mtime` é preservado) e o campo `Exec`
 aponta para `$APPIMAGE`, quando definido, ou para o próprio binário. Executáveis
 em montagens efêmeras (`/tmp/.mount_*`, `/tmp/appimage_extracted_*`) são
-recusados com uma mensagem de erro.
+recusados com uma mensagem de erro. Iniciado pelo autostart do sistema, o
+launcher não abre a aba do navegador (nem rouba foco no login); a interface
+continua disponível pela bandeja do sistema.
 
 Flags (todas sobrepõem o `config.json` quando informadas):
 

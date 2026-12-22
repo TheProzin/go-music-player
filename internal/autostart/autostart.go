@@ -16,6 +16,11 @@ const (
 	fileName = "go-music-player.desktop"
 )
 
+// autostartEnv marca no campo Exec que a inicialização veio do autostart do
+// sistema. O launcher lê GO_MUSIC_PLAYER_AUTOSTART e, nesse caso, não abre a
+// aba do navegador no login.
+const autostartEnv = "env GO_MUSIC_PLAYER_AUTOSTART=1 "
+
 // Status é o estado exibido pela API e pela UI.
 type Status struct {
 	Enabled   bool   `json:"enabled"`
@@ -91,7 +96,7 @@ func entryContent(exec string) string {
 		"Type=Application\n" +
 		"Name=" + appName + "\n" +
 		"Comment=Player de música com servidor e interface web\n" +
-		"Exec=" + exec + "\n" +
+		"Exec=" + autostartEnv + exec + "\n" +
 		"Terminal=false\n" +
 		"X-GNOME-Autostart-enabled=true\n" +
 		"X-GNOME-Autostart-Delay=3\n"
@@ -143,19 +148,51 @@ func Snapshot() Status {
 	st.Available = true
 	st.Exec = exec
 	st.Enabled = matchesExec(path, exec)
+	// Quem já tinha autostart no formato antigo (Exec=<caminho>) continua com o
+	// toggle ligado, mas migra para o formato com a variável de ambiente. Assim
+	// deixa de abrir a aba no login sem precisar desligar e religar o toggle.
+	if st.Enabled {
+		migrateEntry(path, exec)
+	}
 	return st
 }
 
-func matchesExec(path, exec string) bool {
+// execValue devolve o valor do campo Exec do .desktop.
+func execValue(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return "", false
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "Exec=") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "Exec=")) == exec
+			return strings.TrimSpace(strings.TrimPrefix(line, "Exec=")), true
 		}
 	}
-	return false
+	return "", false
+}
+
+// execTarget extrai o caminho do valor de Exec, aceitando o formato atual
+// ("env GO_MUSIC_PLAYER_AUTOSTART=1 <caminho>") e o antigo ("<caminho>").
+func execTarget(value string) string {
+	return strings.TrimSpace(strings.TrimPrefix(value, autostartEnv))
+}
+
+func matchesExec(path, exec string) bool {
+	value, ok := execValue(path)
+	if !ok {
+		return false
+	}
+	return execTarget(value) == exec
+}
+
+// migrateEntry reescreve o .desktop no formato atual quando ele ainda usa o
+// formato antigo. Erros de escrita são ignorados: a migração é best-effort e
+// não pode invalidar um autostart que já está funcionando.
+func migrateEntry(path, exec string) {
+	value, ok := execValue(path)
+	if !ok || strings.HasPrefix(value, autostartEnv) {
+		return
+	}
+	_ = os.WriteFile(path, []byte(entryContent(exec)), 0o644)
 }

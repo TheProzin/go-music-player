@@ -29,6 +29,10 @@ write_launcher() {
 	cat > "$dest" <<'EOF'
 #!/bin/sh
 set -e
+# Definida pelo .desktop de autostart. No login nao abrimos a aba do navegador:
+# com varios apps em autostart, cada um abrindo a sua aba, o login termina com
+# varias abas abertas de uma vez. A interface continua acessivel pela bandeja.
+AUTOSTART="${GO_MUSIC_PLAYER_AUTOSTART:-}"
 HERE="$(dirname "$(readlink -f "$0")")"
 
 if [ -x "$HERE/go-music-player" ]; then
@@ -65,6 +69,8 @@ focus_window() {
 }
 
 open_tab() {
+	# No login (autostart) nao abre aba; a UI fica disponivel pela bandeja.
+	[ -z "$AUTOSTART" ] || return 0
 	if command -v xdg-open >/dev/null 2>&1; then
 		xdg-open "$OPEN_URL" >/dev/null 2>&1 || true
 	elif command -v gio >/dev/null 2>&1; then
@@ -77,6 +83,10 @@ if command -v curl >/dev/null 2>&1; then
 	INTENT="$(curl -sf --max-time 2 "$OPEN_URL/api/ui/open-intent" 2>/dev/null || true)"
 	case "$INTENT" in
 	skip)
+		# No login nao rouba foco nem notifica: a bandeja ja da acesso a UI.
+		if [ -n "$AUTOSTART" ]; then
+			exit 0
+		fi
 		# A interface ja esta aberta numa aba: foca a janela em vez de duplicar.
 		if ! focus_window && command -v notify-send >/dev/null 2>&1; then
 			notify-send -a go-music-player "go-music-player" "Já está aberto na aba do navegador." >/dev/null 2>&1 || true
