@@ -403,30 +403,47 @@ function shuffled(arr) {
 function toggleShuffle() {
   state.shuffle = !state.shuffle;
   updateShuffleUI();
-  savePlayerState();
-  if (!state.tracks.length) return;
+  if (!state.tracks.length) {
+    savePlayerState();
+    return;
+  }
 
   const cur = currentTrack();
   if (state.shuffle) {
     const rest = state.tracks.filter((t) => !cur || t.id !== cur.id);
     const queue = shuffled(rest);
-    if (cur) queue.unshift(cur);
-    state.queue = queue;
-    state.queuePos = 0;
-    renderQueue();
-    playQueuePos(0);
+    if (cur) {
+      // Faixa atual vai para o topo da fila sem chamar playQueuePos: o áudio
+      // continua no mesmo src e não reinicia a música.
+      queue.unshift(cur);
+      state.queue = queue;
+      state.queuePos = 0;
+      renderQueue();
+      updateActiveRows();
+      ensureQueueRendered(0);
+      updateQueueActive();
+    } else {
+      state.queue = queue;
+      state.queuePos = 0;
+      renderQueue();
+      playQueuePos(0);
+    }
   } else {
     state.queue = state.tracks.slice();
     if (cur) {
       const pos = state.tracks.findIndex((t) => t.id === cur.id);
       state.queuePos = pos >= 0 ? pos : 0;
       renderQueue();
-      playQueuePos(state.queuePos);
+      // Só reposiciona a fila na faixa atual; não recarrega o áudio para não reiniciar.
+      updateActiveRows();
+      ensureQueueRendered(state.queuePos);
+      updateQueueActive();
     } else {
       state.queuePos = -1;
       renderQueue();
     }
   }
+  savePlayerState();
 }
 
 function updateShuffleUI() {
