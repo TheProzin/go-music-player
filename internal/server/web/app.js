@@ -1,4 +1,12 @@
 const $ = (id) => document.getElementById(id);
+// on registra o listener só se o elemento existir: se a aba estiver com um
+// HTML mais antigo que o app.js (aba aberta desde antes de uma atualização),
+// os elementos novos faltam e uma exceção aqui derrubaria a interface inteira.
+const on = (id, event, handler, opts) => {
+  const el = $(id);
+  if (el) el.addEventListener(event, handler, opts);
+  return el;
+};
 const audio = $('audio');
 
 const state = {
@@ -25,10 +33,13 @@ let toastActionFn = null;
 function toast(message, action, opts) {
   const box = $('toast');
   if (!box) return;
-  $('toastText').textContent = message;
+  const txt = $('toastText');
+  if (txt) txt.textContent = message;
   const btn = $('toastAction');
   toastActionFn = action && typeof action.fn === 'function' ? action.fn : null;
-  if (toastActionFn) {
+  if (!btn) {
+    toastActionFn = null;
+  } else if (toastActionFn) {
     btn.textContent = (action && action.label) || 'Desfazer';
     btn.hidden = false;
   } else {
@@ -43,7 +54,7 @@ function toast(message, action, opts) {
   }, (opts && opts.duration) || (toastActionFn ? 6000 : 3200));
 }
 
-$('toastAction').addEventListener('click', () => {
+on('toastAction', 'click', () => {
   const fn = toastActionFn;
   toastActionFn = null;
   clearTimeout(toastTimer);
@@ -606,7 +617,10 @@ function retryPlayback() {
 }
 
 function playQueuePos(pos) {
-  if (pos < 0 || pos >= state.queue.length) return;
+  if (pos < 0 || pos >= state.queue.length) {
+    toast('Faixa não está na fila');
+    return;
+  }
   // Troca manual de faixa descarta a tentativa de recuperação em andamento e
   // o "pausar após esta faixa" (a intenção era a faixa anterior).
   cancelRecovery();
@@ -679,7 +693,15 @@ function next() {
     state.pauseAfter = false;
     updatePauseAfterUI();
   }
-  if (!state.queue.length) return;
+  if (!state.queue.length) {
+    toast('Nada na fila para avançar');
+    return;
+  }
+  if (state.queue.length === 1) {
+    toast('Só esta faixa na fila — recomeçando');
+    playQueuePos(0);
+    return;
+  }
   playQueuePos((state.queuePos + 1) % state.queue.length);
 }
 
@@ -899,7 +921,7 @@ function updatePauseAfterUI() {
   btn.setAttribute('aria-pressed', state.pauseAfter ? 'true' : 'false');
 }
 
-$('pauseAfter').addEventListener('click', () => {
+on('pauseAfter', 'click', () => {
   state.pauseAfter = !state.pauseAfter;
   updatePauseAfterUI();
   toast(state.pauseAfter ? 'Vou pausar após esta faixa' : 'Pausa após a faixa desativada');
@@ -949,7 +971,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') hideContextMenu();
 });
 window.addEventListener('resize', hideContextMenu);
-$('npQueueList').addEventListener('scroll', hideContextMenu, { passive: true });
+on('npQueueList', 'scroll', hideContextMenu, { passive: true });
 
 // attachLongPress abre o menu depois de 500 ms com o dedo parado. Um clique
 // logo depois é engolido para não tocar a faixa sem querer.
@@ -1126,7 +1148,7 @@ function queueDragMove(e) {
   else if (e.clientY > window.innerHeight - 90) ul.scrollTop += 12;
 }
 
-$('npQueueList').addEventListener('pointerdown', (e) => {
+on('npQueueList', 'pointerdown', (e) => {
   const num = e.target.closest('.q-num');
   if (!num) return;
   const li = num.closest('li[data-pos]');
@@ -1481,6 +1503,7 @@ document.addEventListener('visibilitychange', () => {
 let seekDragging = false;
 ['seek', 'npSeek'].forEach((id) => {
   const el = $(id);
+  if (!el) return;
   el.addEventListener('pointerdown', () => { seekDragging = true; });
   el.addEventListener('pointerup', () => { seekDragging = false; });
   el.addEventListener('pointercancel', () => { seekDragging = false; });
@@ -1492,25 +1515,25 @@ function seekTo(value) {
   if (d > 0) audio.currentTime = (Number(value) / 1000) * d;
 }
 
-$('seek').addEventListener('input', (e) => seekTo(e.target.value));
-$('npSeek').addEventListener('input', (e) => seekTo(e.target.value));
+on('seek', 'input', (e) => seekTo(e.target.value));
+on('npSeek', 'input', (e) => seekTo(e.target.value));
 
-$('vol').addEventListener('input', (e) => {
+on('vol', 'input', (e) => {
   audio.volume = Number(e.target.value) / 100;
 });
 // Serializar a fila inteira (milhares de ids) a cada pixel do slider é
 // desperdício: grava só quando solta.
-$('vol').addEventListener('change', savePlayerState);
+on('vol', 'change', savePlayerState);
 
-$('playPause').addEventListener('click', togglePlay);
-$('next').addEventListener('click', next);
-$('prev').addEventListener('click', prev);
-$('shuffle').addEventListener('click', toggleShuffle);
-$('npPlay').addEventListener('click', togglePlay);
-$('npNext').addEventListener('click', next);
-$('npPrev').addEventListener('click', prev);
-$('npShuffle').addEventListener('click', toggleShuffle);
-$('npOpen').addEventListener('click', () => {
+on('playPause', 'click', togglePlay);
+on('next', 'click', next);
+on('prev', 'click', prev);
+on('shuffle', 'click', toggleShuffle);
+on('npPlay', 'click', togglePlay);
+on('npNext', 'click', next);
+on('npPrev', 'click', prev);
+on('npShuffle', 'click', toggleShuffle);
+on('npOpen', 'click', () => {
   const t = currentTrack();
   if (t) openInFolder(t.id, t);
 });
@@ -1527,8 +1550,8 @@ function closeNowView() {
   queueRendered = 0;
 }
 
-$('nowBar').addEventListener('click', openNowView);
-$('nowClose').addEventListener('click', closeNowView);
+on('nowBar', 'click', openNowView);
+on('nowClose', 'click', closeNowView);
 
 const sidebar = $('sidebar');
 const sidebarBackdrop = $('sidebarBackdrop');
@@ -1542,8 +1565,8 @@ function setSidebar(open) {
 
 menuBtn.addEventListener('click', () => setSidebar(!sidebar.classList.contains('open')));
 sidebarBackdrop.addEventListener('click', () => setSidebar(false));
-$('artists').addEventListener('click', () => setSidebar(false));
-$('albums').addEventListener('click', () => setSidebar(false));
+on('artists', 'click', () => setSidebar(false));
+on('albums', 'click', () => setSidebar(false));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && sidebar.classList.contains('open')) setSidebar(false);
 });
@@ -1551,26 +1574,26 @@ window.addEventListener('resize', () => {
   if (window.innerWidth > 820) setSidebar(false);
 });
 
-$('content').addEventListener('scroll', () => {
+on('content', 'scroll', () => {
   const el = $('content');
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) appendTracks();
 });
 
-$('detailBack').addEventListener('click', closeDetail);
-$('detailPlay').addEventListener('click', () => playDetail(false));
-$('detailShuffle').addEventListener('click', () => playDetail(true));
+on('detailBack', 'click', closeDetail);
+on('detailPlay', 'click', () => playDetail(false));
+on('detailShuffle', 'click', () => playDetail(true));
 // Álbum/artista inteiro logo depois da faixa atual, sem descartar a fila.
-$('detailNext').addEventListener('click', () => insertNext(state.tracks));
-$('detailAppend').addEventListener('click', () => appendToQueue(state.tracks));
+on('detailNext', 'click', () => insertNext(state.tracks));
+on('detailAppend', 'click', () => appendToQueue(state.tracks));
 
-$('npArtist').addEventListener('click', () => {
+on('npArtist', 'click', () => {
   const t = currentTrack();
   if (t && t.artist) {
     closeNowView();
     openDetail('artist', t.artist);
   }
 });
-$('npAlbum').addEventListener('click', () => {
+on('npAlbum', 'click', () => {
   const t = currentTrack();
   if (t && t.album) {
     closeNowView();
@@ -1578,12 +1601,12 @@ $('npAlbum').addEventListener('click', () => {
   }
 });
 
-$('artists').addEventListener('click', (e) => {
+on('artists', 'click', (e) => {
   const li = e.target.closest('li[data-name]');
   if (li) openDetail('artist', li.dataset.name);
 });
 
-$('albums').addEventListener('click', (e) => {
+on('albums', 'click', (e) => {
   const li = e.target.closest('li[data-name]');
   if (!li) return;
   openDetail('album', li.dataset.name, { coverId: li.dataset.cover, artist: li.dataset.artist });
@@ -1599,7 +1622,7 @@ async function openInFolder(id, track) {
   }
 }
 
-$('list').addEventListener('click', (e) => {
+on('list', 'click', (e) => {
   const row = e.target.closest('.track');
   if (!row) return;
   if (e.target.closest('[data-action="open"]')) {
@@ -1630,7 +1653,7 @@ $('list').addEventListener('click', (e) => {
   else playIndex(i);
 });
 
-$('npQueueList').addEventListener('click', (e) => {
+on('npQueueList', 'click', (e) => {
   if (Date.now() < suppressQueueClickUntil) return;
   const li = e.target.closest('li[data-pos]');
   if (!li) return;
@@ -1659,13 +1682,13 @@ $('npQueueList').addEventListener('click', (e) => {
   playQueuePos(Number(li.dataset.pos));
 });
 
-$('npQueueList').addEventListener('scroll', () => {
+on('npQueueList', 'scroll', () => {
   const ul = $('npQueueList');
   if (ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 200) appendQueue();
 });
 
 let searchTimer = null;
-$('q').addEventListener('input', (e) => {
+on('q', 'input', (e) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     state.q = e.target.value.trim();
@@ -1679,28 +1702,31 @@ $('q').addEventListener('input', (e) => {
   }, 250);
 });
 
-$('searchField').addEventListener('change', (e) => {
+on('searchField', 'change', (e) => {
   state.field = e.target.value;
   if (state.q) loadTracks();
 });
 
-$('scanBtn').addEventListener('click', startScan);
+on('scanBtn', 'click', startScan);
 
-$('scanStopBtn').addEventListener('click', async () => {
+on('scanStopBtn', 'click', async () => {
+  const stop = $('scanStopBtn');
   try {
-    $('scanStopBtn').disabled = true;
+    if (stop) stop.disabled = true;
     await api('/api/scan/cancel', { method: 'POST' });
     $('scanInfo').textContent = 'cancelando scan…';
   } catch (err) {
     $('scanInfo').textContent = err.message;
   } finally {
-    $('scanStopBtn').disabled = false;
+    if (stop) stop.disabled = false;
   }
 });
 
 function setScanRunning(running) {
-  $('scanBtn').disabled = running;
-  $('scanStopBtn').hidden = !running;
+  const start = $('scanBtn');
+  const stop = $('scanStopBtn');
+  if (start) start.disabled = running;
+  if (stop) stop.hidden = !running;
 }
 
 async function startScan() {
@@ -1738,13 +1764,16 @@ function updateScanText(p) {
   if (p.running) {
     const total = p.total || '…';
     $('scanInfo').textContent = `escaneando ${p.done}/${total} · +${p.added} · erros ${p.errors}`;
-    $('scanBtn').disabled = true;
-    $('scanStopBtn').hidden = false;
+    const start = $('scanBtn');
+    if (start) start.disabled = true;
+    const stop = $('scanStopBtn');
+    if (stop) stop.hidden = false;
   } else if (p.finished_at) {
     const removed = p.removed ? ` · -${p.removed} removidos` : '';
     const canceled = p.error === 'cancelado' ? 'cancelado · ' : '';
     $('scanInfo').textContent = `${canceled}scan: ${p.total} arquivos · +${p.added} novos${removed} · ${p.errors} erros`;
-    $('scanStopBtn').hidden = true;
+    const stop = $('scanStopBtn');
+    if (stop) stop.hidden = true;
   }
 }
 
@@ -1979,25 +2008,25 @@ function selectBrowse() {
   closeBrowse();
 }
 
-$('dirBrowseBtn').addEventListener('click', () => openBrowse($('dirInput').value.trim()));
-$('browseUp').addEventListener('click', () => browseParent && loadBrowse(browseParent));
-$('browseHome').addEventListener('click', () => loadBrowse($('browseHome').dataset.home || ''));
-$('browseCancel').addEventListener('click', closeBrowse);
-$('browseSelect').addEventListener('click', selectBrowse);
+on('dirBrowseBtn', 'click', () => openBrowse($('dirInput').value.trim()));
+on('browseUp', 'click', () => browseParent && loadBrowse(browseParent));
+on('browseHome', 'click', () => loadBrowse($('browseHome').dataset.home || ''));
+on('browseCancel', 'click', closeBrowse);
+on('browseSelect', 'click', selectBrowse);
 
-$('configBtn').addEventListener('click', openConfig);
-$('configClose').addEventListener('click', closeConfig);
-$('configCancel').addEventListener('click', closeConfig);
-$('configSave').addEventListener('click', saveConfig);
-$('autostartToggle').addEventListener('change', toggleAutostart);
-$('dirAddBtn').addEventListener('click', addDir);
-$('dirInput').addEventListener('keydown', (e) => {
+on('configBtn', 'click', openConfig);
+on('configClose', 'click', closeConfig);
+on('configCancel', 'click', closeConfig);
+on('configSave', 'click', saveConfig);
+on('autostartToggle', 'change', toggleAutostart);
+on('dirAddBtn', 'click', addDir);
+on('dirInput', 'keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     addDir();
   }
 });
-$('configModal').addEventListener('click', (e) => {
+on('configModal', 'click', (e) => {
   if (e.target === $('configModal')) closeConfig();
 });
 
