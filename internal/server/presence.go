@@ -151,7 +151,10 @@ func (s *Server) handleUIOpenIntent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUIFocusWait(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	p := s.presence()
-	deadline := time.NewTimer(25 * time.Second)
+	// Long-poll curto: cada aba ocupa uma conexão HTTP/1.1 enquanto espera.
+	// 25 s estourava o limite de ~6 conexões por host com poucas abas abertas
+	// (o app.js de uma aba nova ficava na fila e a UI parecia travada).
+	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()

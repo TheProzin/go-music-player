@@ -95,13 +95,28 @@
     if (watching) return;
     watching = true;
     (async function loop() {
+      // Aborta o long-poll pendente ao sair/voltar do bfcache: sem isso a
+      // conexão fica presa até o servidor responder.
+      var ctl = null;
+      var abortPending = function () { if (ctl) ctl.abort(); };
+      window.addEventListener('pagehide', abortPending);
+      // Aba em segundo plano não precisa do long-poll: cada aba ocupa uma
+      // conexão HTTP/1.1 e o navegador limita ~6 por host, o que travava o
+      // carregamento de novas abas. O heartbeat (15 s) continua avisando.
+      var abortIfHidden = function () { if (document.hidden) abortPending(); };
+      document.addEventListener('visibilitychange', abortIfHidden);
       while (!closed) {
         if (duplicate && !accepted) {
           await sleep(1000);
           continue;
         }
+        if (document.hidden) {
+          await sleep(1000);
+          continue;
+        }
         try {
-          var res = await fetch('/api/ui/focus-wait?since=' + focusMark, { cache: 'no-store' });
+          ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var res = await fetch('/api/ui/focus-wait?since=' + focusMark, { cache: 'no-store', signal: ctl ? ctl.signal : undefined });
           if (!res.ok) throw new Error('http ' + res.status);
           var j = await res.json();
           if (j && j.focus > focusMark) {
@@ -112,6 +127,9 @@
           await sleep(3000);
         }
       }
+      window.removeEventListener('pagehide', abortPending);
+      document.removeEventListener('visibilitychange', abortIfHidden);
+      ctl = null;
       watching = false;
     })();
   }

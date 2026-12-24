@@ -35,7 +35,12 @@ import (
 //go:embed web
 var webFS embed.FS
 
-const coverCacheMax = 96
+const (
+	coverCacheMax = 96
+	// Teto por bytes: 96 capas de até 8 MiB dariam centenas de MB de RSS.
+	coverCacheBytesMax  = 32 << 20 // 32 MiB de capas originais
+	resizeCacheBytesMax = 32 << 20 // 32 MiB de miniaturas JPEG
+)
 
 type coverEntry struct {
 	data  []byte
@@ -58,9 +63,11 @@ type Server struct {
 	coverMu    sync.Mutex
 	coverCache map[string]coverEntry
 	coverOrder []string
+	coverBytes int64
 
 	resizeCache map[string][]byte
 	resizeOrder []string
+	resizeBytes int64
 
 	mu       sync.Mutex
 	scanning bool
@@ -116,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cover/{id}", s.handleCover)
 	mux.HandleFunc("POST /api/scan", s.handleScanStart)
 	mux.HandleFunc("GET /api/scan", s.handleScanStatus)
+	mux.HandleFunc("POST /api/scan/cancel", s.handleScanCancel)
 	mux.HandleFunc("GET /api/config", s.handleConfigGet)
 	mux.HandleFunc("PUT /api/config", s.handleConfigUpdate)
 	mux.HandleFunc("GET /api/autostart", s.handleAutostartGet)
@@ -190,13 +198,21 @@ func (s *Server) invalidateCovers() {
 	s.coverMu.Lock()
 	s.coverCache = make(map[string]coverEntry)
 	s.coverOrder = nil
+	s.coverBytes = 0
 	s.resizeCache = make(map[string][]byte)
 	s.resizeOrder = nil
+	s.resizeBytes = 0
 	s.coverMu.Unlock()
 }
 
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// /api/stream é uma requisição (ou várias, com Range) por faixa/seek:
+		// registrar cada uma só polui o log.
+		if strings.HasPrefix(r.URL.Path, "/api/stream/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		start := time.Now()
 		next.ServeHTTP(w, r)
 		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/ui/") {
@@ -347,7 +363,10 @@ func revealInFileManager(path string) error {
 	uri := fileURI(abs)
 
 	if dbus, err := exec.LookPath("dbus-send"); err == nil {
-		cmd := exec.Command(dbus, "--session",
+		// Timeout curto: se o FileManager1 travar, o handler responde com
+		// fallback em vez de segurar a requisição indefinidamente.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cmd := exec.CommandContext(ctx, dbus, "--session",
 			"--dest=org.freedesktop.FileManager1",
 			"--type=method_call",
 			"--print-reply",
@@ -355,7 +374,9 @@ func revealInFileManager(path string) error {
 			"org.freedesktop.FileManager1.ShowItems",
 			"array:string:"+uri,
 			"string:")
-		if err := cmd.Run(); err == nil {
+		err = cmd.Run()
+		cancel()
+		if err == nil {
 			return nil
 		}
 	}
@@ -424,17 +445,30 @@ func (s *Server) cachedCover(id string) (coverEntry, bool) {
 }
 
 func (s *Server) storeCover(id string, e coverEntry) {
+	// Capa sozinha maior que o teto não entra: guardá-la despejaria o cache
+	// inteiro (e é servida do disco a cada request, sem prejuízo funcional).
+	if int64(len(e.data)) > coverCacheBytesMax {
+		return
+	}
 	s.coverMu.Lock()
 	defer s.coverMu.Unlock()
-	if _, exists := s.coverCache[id]; !exists {
-		if len(s.coverOrder) >= coverCacheMax {
-			old := s.coverOrder[0]
-			s.coverOrder = s.coverOrder[1:]
-			delete(s.coverCache, old)
-		}
+	if old, exists := s.coverCache[id]; exists {
+		s.coverBytes -= int64(len(old.data))
+	} else {
 		s.coverOrder = append(s.coverOrder, id)
 	}
+	// Despeja as mais antigas até caber na contagem e no teto de bytes.
+	for len(s.coverOrder) > coverCacheMax ||
+		(s.coverBytes+int64(len(e.data)) > coverCacheBytesMax && len(s.coverOrder) > 1) {
+		old := s.coverOrder[0]
+		s.coverOrder = s.coverOrder[1:]
+		if oe, ok := s.coverCache[old]; ok {
+			s.coverBytes -= int64(len(oe.data))
+			delete(s.coverCache, old)
+		}
+	}
 	s.coverCache[id] = e
+	s.coverBytes += int64(len(e.data))
 }
 
 const coverThumbSize = 128
@@ -500,15 +534,22 @@ func (s *Server) resizeFor(id string, size int, e coverEntry) ([]byte, bool) {
 	}
 
 	s.coverMu.Lock()
-	if _, exists := s.resizeCache[key]; !exists {
-		if len(s.resizeOrder) >= coverCacheMax {
-			old := s.resizeOrder[0]
-			s.resizeOrder = s.resizeOrder[1:]
-			delete(s.resizeCache, old)
-		}
+	if old, exists := s.resizeCache[key]; exists {
+		s.resizeBytes -= int64(len(old))
+	} else {
 		s.resizeOrder = append(s.resizeOrder, key)
 	}
+	for len(s.resizeOrder) > coverCacheMax ||
+		(s.resizeBytes+int64(len(out)) > resizeCacheBytesMax && len(s.resizeOrder) > 1) {
+		old := s.resizeOrder[0]
+		s.resizeOrder = s.resizeOrder[1:]
+		if oe, ok := s.resizeCache[old]; ok {
+			s.resizeBytes -= int64(len(oe))
+			delete(s.resizeCache, old)
+		}
+	}
 	s.resizeCache[key] = out
+	s.resizeBytes += int64(len(out))
 	s.coverMu.Unlock()
 	return out, true
 }
@@ -583,8 +624,22 @@ func (s *Server) handleScanStart(w http.ResponseWriter, r *http.Request) {
 	s.cancel = cancel
 	s.mu.Unlock()
 
-	go s.runScan(ctx, dirs)
+	go s.runScan(ctx, dirs, s.ffprobeSetting())
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true, "dirs": dirs})
+}
+
+// handleScanCancel interrompe um scan em andamento (botão "Parar" da UI).
+func (s *Server) handleScanCancel(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	running := s.scanning
+	cancel := s.cancel
+	s.mu.Unlock()
+	if !running || cancel == nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"canceled": false, "error": "nenhum scan em andamento"})
+		return
+	}
+	cancel()
+	writeJSON(w, http.StatusAccepted, map[string]any{"canceled": true})
 }
 
 // handleBrowse lista subpastas de um caminho para o seletor de pastas do app.
@@ -710,15 +765,26 @@ func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, effective)
 }
 
-func (s *Server) runScan(ctx context.Context, dirs []string) {
-	sc := &scanner.Scanner{Store: s.Store, Dirs: dirs, Workers: 4, FFprobe: s.FFprobe}
+// ffprobeSetting lê o campo com o mesmo mutex usado na escrita (PUT /api/config).
+func (s *Server) ffprobeSetting() string {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.FFprobe
+}
+
+func (s *Server) runScan(ctx context.Context, dirs []string, ffprobe string) {
+	sc := &scanner.Scanner{Store: s.Store, Dirs: dirs, Workers: 4, FFprobe: ffprobe}
 	p, err := sc.Run(ctx, func(p scanner.Progress) {
 		s.mu.Lock()
 		s.progress = p
 		s.mu.Unlock()
 	})
 	if err != nil && p.Error == "" {
-		p.Error = err.Error()
+		if errors.Is(err, context.Canceled) {
+			p.Error = "cancelado"
+		} else {
+			p.Error = err.Error()
+		}
 	}
 	s.mu.Lock()
 	s.progress = p

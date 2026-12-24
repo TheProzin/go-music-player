@@ -193,6 +193,9 @@ async function loadTracks() {
 const RENDER_CHUNK = 150;
 let renderedCount = 0;
 
+const rowById = new Map(); // id -> linha renderizada (marcação ativa em O(1))
+let activeRowId = null;
+
 function createTrackRow(t, i) {
   const active = isCurrent(t);
   const row = document.createElement('div');
@@ -212,12 +215,15 @@ function createTrackRow(t, i) {
       <button class="open-folder" data-action="next" title="Tocar em seguida" aria-label="Tocar em seguida"><svg viewBox="0 0 24 24"><path d="M3 5h12v2H3zM3 9h12v2H3zM3 13h7v2H3zM17 9h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg></button>
       <button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button>
     </span>`;
+  rowById.set(t.id, row);
   return row;
 }
 
 function renderTracks() {
   const list = $('list');
   list.innerHTML = '';
+  rowById.clear();
+  activeRowId = currentTrack() ? currentTrack().id : null;
   renderedCount = 0;
   $('empty').hidden = state.tracks.length > 0;
   if (!state.tracks.length) return;
@@ -244,18 +250,23 @@ function ensureRendered(index) {
 function updateActiveRows() {
   const cur = currentTrack();
   const id = cur ? cur.id : null;
-  const rows = $('list').children;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const active = !!id && row.dataset.id === id;
-    row.classList.toggle('active', active);
-    row.classList.toggle('playing', active && !audio.paused);
-    const num = row.querySelector('.c-num');
-    if (num) {
-      const idx = Number(row.dataset.index);
-      num.textContent = active ? '♪' : idx + 1;
-    }
+  const prev = activeRowId ? rowById.get(activeRowId) : null;
+  const next = id ? rowById.get(id) : null;
+
+  // Só as duas linhas que mudam são tocadas: com a biblioteca inteira
+  // renderizada (milhares de linhas) isso deixa de ser O(n) por play/pause.
+  if (prev && prev !== next) {
+    prev.classList.remove('active', 'playing');
+    const num = prev.querySelector('.c-num');
+    if (num) num.textContent = Number(prev.dataset.index) + 1;
   }
+  if (next) {
+    next.classList.add('active');
+    next.classList.toggle('playing', !audio.paused);
+    const num = next.querySelector('.c-num');
+    if (num) num.textContent = '♪';
+  }
+  activeRowId = id;
 }
 
 function updateCrumb() {
@@ -401,6 +412,9 @@ const PREFETCH_MAX = 4; // faixas
 // Com 120 MB cabem 4 FLACs grandes ou muitas dezenas de MP3.
 const PREFETCH_TOTAL_BYTES = 120 * 1024 * 1024;
 const blobURLs = new Map(); // id -> objectURL
+// playingId é a faixa cujo blob está no <audio> (pode divergir de currentTrack
+// após remover a faixa atual da fila): nunca pode ser despejada.
+let playingId = '';
 const blobBytes = new Map(); // id -> tamanho do blob (para o teto agregado)
 const prefetching = new Map(); // id -> AbortController do download em andamento
 const prefetchOrder = []; // ordem LRU (mais antigo primeiro)
@@ -408,6 +422,7 @@ let prefetchBytes = 0; // soma dos blobs guardados
 // Teto de downloads simultâneos: pular faixas rápido não pode abrir uma dúzia
 // de fetch()s competindo com a faixa que está tocando.
 const PREFETCH_INFLIGHT = 2;
+let prefetchCurrentTimer = null; // agenda o prefetch da faixa que está tocando
 
 function streamURL(t) {
   return '/api/stream/' + encodeURIComponent(t.id);
@@ -424,15 +439,18 @@ function dropCached(id) {
   blobURLs.delete(id);
   prefetchBytes = Math.max(0, prefetchBytes - (blobBytes.get(id) || 0));
   blobBytes.delete(id);
-  const i = prefetchOrder.indexOf(id);
-  if (i >= 0) prefetchOrder.splice(i, 1);
+  // Pode haver id repetido na ordem se um download antigo terminou depois de
+  // um mais novo: limpa todas as ocorrências para a LRU não desalinhar.
+  for (let i = prefetchOrder.indexOf(id); i >= 0; i = prefetchOrder.indexOf(id)) {
+    prefetchOrder.splice(i, 1);
+  }
 }
 
 // oldestEvictable devolve a entrada mais antiga que não seja a faixa atual
 // (revogar o blob em reprodução quebraria o áudio).
 function oldestEvictable() {
   const cur = currentTrack();
-  return prefetchOrder.find((id) => !cur || id !== cur.id) || '';
+  return prefetchOrder.find((id) => id !== playingId && (!cur || id !== cur.id)) || '';
 }
 
 // makeRoom despeja as faixas mais antigas antes de baixar uma nova, para o
@@ -470,14 +488,21 @@ function trimPrefetch() {
   }
 }
 
+function prefetchAllowed() {
+  const conn = navigator.connection;
+  if (!conn) return true;
+  if (conn.saveData) return false;
+  // 2G/slow-2G: baixar a faixa inteira competiria com o próprio streaming.
+  return !/^((slow-)?2g)$/.test(conn.effectiveType || '');
+}
+
 async function prefetchTrack(t) {
   if (!t || !t.id) return;
   if (blobURLs.has(t.id) || prefetching.has(t.id)) return;
   // Faixa maior que o orçamento inteiro nunca entra: não caberia de jeito nenhum.
   if (t.size > PREFETCH_TOTAL_BYTES) return;
   if (prefetching.size >= PREFETCH_INFLIGHT) return;
-  const conn = navigator.connection;
-  if (conn && conn.saveData) return;
+  if (!prefetchAllowed()) return;
 
   // Abre espaço ANTES do download (t.size é estimativa; trimPrefetch ajusta
   // depois com o tamanho real do blob).
@@ -490,15 +515,20 @@ async function prefetchTrack(t) {
     if (!res.ok) return;
     const blob = await res.blob();
     if (!blob.size) return;
+    // Se já existia blob para esta faixa (download anterior terminou depois),
+    // revoga o antigo antes de trocar, senão o objectURL vaza.
+    if (blobURLs.has(t.id)) dropCached(t.id);
     blobURLs.set(t.id, URL.createObjectURL(blob));
     blobBytes.set(t.id, blob.size);
     prefetchBytes += blob.size;
-    prefetchOrder.push(t.id);
+    if (!prefetchOrder.includes(t.id)) prefetchOrder.push(t.id);
     trimPrefetch();
   } catch (_) {
     // Prefetch é otimização: falhou ou foi abortado, toca pela rede normalmente.
   } finally {
-    prefetching.delete(t.id);
+    // Só apaga se ainda for ESTE download: outro pode ter sido agendado para a
+    // mesma faixa enquanto este estava em voo.
+    if (prefetching.get(t.id) === ctl) prefetching.delete(t.id);
   }
 }
 
@@ -568,6 +598,7 @@ function retryPlayback() {
     const cur = currentTrack();
     if (!cur) return;
     const src = cachedSrc(cur);
+    playingId = cur.id;
     audio.src = src || (streamURL(cur) + '?r=' + recoverTries);
     audio.dataset.cached = src ? '1' : '';
     audio.play().catch(() => {});
@@ -589,9 +620,11 @@ function playQueuePos(pos) {
   wantsPlay = true;
   state.queuePos = pos;
   const t = state.queue[pos];
+  if (!t) return;
   // Downloads antigos não interessam mais: só a faixa nova e a próxima.
   abortPrefetch(new Set([t.id, (nextInQueue() || {}).id]));
   const cached = cachedSrc(t);
+  playingId = t.id;
   audio.src = cached || streamURL(t);
   audio.dataset.cached = cached ? '1' : '';
   audio.play().catch(() => {});
@@ -625,6 +658,7 @@ function togglePlay() {
       const t = currentTrack();
       const cached = cachedSrc(t);
       recoverTries = 0;
+      playingId = t.id;
       audio.src = cached || streamURL(t);
       audio.dataset.cached = cached ? '1' : '';
     }
@@ -667,6 +701,7 @@ function refreshQueue() {
   const top = ul ? ul.scrollTop : 0;
   renderQueue();
   if (ul) ul.scrollTop = top;
+  if (state.queuePos >= 0) ensureQueueRendered(state.queuePos);
   updateQueueActive();
   updateActiveRows();
   updateNextLabel();
@@ -680,7 +715,8 @@ function queueSnapshot() {
 function restoreQueue(snap) {
   if (!snap) return;
   state.queue = snap.queue.slice();
-  state.queuePos = snap.queuePos;
+  const at = playingId ? state.queue.findIndex((t) => t.id === playingId) : -1;
+  state.queuePos = at >= 0 ? at : snap.queuePos;
   refreshQueue();
 }
 
@@ -701,7 +737,9 @@ function updateNextLabel() {
 // insertNext põe `tracks` (na ordem dada) logo depois da faixa atual. Faixas
 // que já estavam na fila são movidas, não duplicadas.
 function insertNext(tracks) {
-  if (!Array.isArray(tracks) || !tracks.length) return;
+  if (!Array.isArray(tracks)) return;
+  tracks = tracks.filter((t) => t && t.id);
+  if (!tracks.length) return;
   const cur = currentTrack();
   if (!cur) {
     // Sem faixa atual não existe "depois": toca a lista a partir do início.
@@ -729,7 +767,9 @@ function insertNext(tracks) {
 // appendToQueue manda as faixas para o fim da fila (também movendo, nunca
 // duplicando). É o "adicionar à fila" do YouTube Music, par do "em seguida".
 function appendToQueue(tracks) {
-  if (!Array.isArray(tracks) || !tracks.length) return;
+  if (!Array.isArray(tracks)) return;
+  tracks = tracks.filter((t) => t && t.id);
+  if (!tracks.length) return;
   const cur = currentTrack();
   if (!cur) {
     state.queue = tracks.slice();
@@ -928,6 +968,9 @@ function attachLongPress(container, selector, buildItems) {
     startX = e.clientX;
     startY = e.clientY;
     clearTimeout(timer);
+    // Soltar/derrubar o ponteiro fora do container também cancela.
+    window.addEventListener('pointerup', cancel, { once: true });
+    window.addEventListener('pointercancel', cancel, { once: true });
     timer = setTimeout(() => {
       timer = null;
       const items = buildItems(item);
@@ -950,6 +993,7 @@ function attachLongPress(container, selector, buildItems) {
   });
   container.addEventListener('pointerup', cancel);
   container.addEventListener('pointercancel', cancel);
+  container.addEventListener('pointerleave', cancel);
   container.addEventListener('scroll', cancel, { passive: true });
 
   container.addEventListener('click', (e) => {
@@ -998,7 +1042,7 @@ attachLongPress($('list'), '.track', (row) => {
   return [
     { label: 'Tocar em seguida', onSelect: () => insertNext([t]) },
     { label: 'Adicionar ao fim da fila', onSelect: () => appendToQueue([t]) },
-    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id) },
+    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id, t) },
     ...albumLinkItems(t),
   ];
 });
@@ -1010,7 +1054,7 @@ attachLongPress($('npQueueList'), 'li[data-pos]', (li) => {
   return [
     { label: 'Tocar em seguida', onSelect: () => moveToNext(pos) },
     { label: 'Remover da fila', danger: true, onSelect: () => removeFromQueue(pos) },
-    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id) },
+    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id, t) },
     ...albumLinkItems(t),
   ];
 });
@@ -1025,6 +1069,7 @@ function queueDragEnd() {
   window.removeEventListener('pointermove', queueDragMove);
   window.removeEventListener('pointerup', queueDragEnd);
   window.removeEventListener('pointercancel', queueDragEnd);
+  document.removeEventListener('visibilitychange', queueDragEnd);
   const drag = queueDrag;
   queueDrag = null;
   if (!drag) return;
@@ -1050,6 +1095,12 @@ function queueDragEnd() {
 function queueDragMove(e) {
   const drag = queueDrag;
   if (!drag) return;
+  // Só o ponteiro que iniciou o arrasto manda; linha removida do DOM encerra.
+  if (drag.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== drag.pointerId) return;
+  if (!drag.li.isConnected) {
+    queueDragEnd();
+    return;
+  }
   const ul = $('npQueueList');
   if (!ul) return;
   const items = [...ul.querySelectorAll('li[data-pos]')].filter((li) => li !== drag.li);
@@ -1082,11 +1133,15 @@ $('npQueueList').addEventListener('pointerdown', (e) => {
   if (!li || !li.dataset.id) return;
   e.preventDefault();
   hideContextMenu();
-  queueDrag = { li, id: li.dataset.id, moved: false };
+  queueDrag = { li, id: li.dataset.id, moved: false, pointerId: e.pointerId };
   li.classList.add('dragging');
   if (li.setPointerCapture) {
     try { li.setPointerCapture(e.pointerId); } catch (_) {}
   }
+  // Soltar fora da janela, trocar de aba ou perder a captura encerram o
+  // arrasto; sem isso os listeners ficariam presos e o mouse moveria a fila.
+  li.addEventListener('lostpointercapture', queueDragEnd, { once: true });
+  document.addEventListener('visibilitychange', queueDragEnd, { once: true });
   window.addEventListener('pointermove', queueDragMove);
   window.addEventListener('pointerup', queueDragEnd);
   window.addEventListener('pointercancel', queueDragEnd);
@@ -1197,7 +1252,7 @@ function setPlayIcon() {
   updateActiveRows();
 }
 
-const QUEUE_CHUNK = 200;
+const QUEUE_CHUNK = 80;
 let queueRendered = 0;
 
 function renderQueue() {
@@ -1249,13 +1304,43 @@ function appendQueue() {
   queueRendered = end;
 }
 
+// Preenche a fila até `pos` em blocos por tick. Renderizar 1800 <li> de uma
+// vez (faixa no fim de uma fila grande) travava a thread principal.
+let queueFillTimer = null;
+let queueFillTarget = -1;
+
 function ensureQueueRendered(pos) {
   if ($('nowView').hidden) return;
-  while (queueRendered <= pos && queueRendered < state.queue.length) {
+  queueFillTarget = Math.max(queueFillTarget, pos);
+  if (queueFillTimer) return;
+  const step = () => {
+    queueFillTimer = null;
+    if ($('nowView').hidden || queueRendered > queueFillTarget || queueRendered >= state.queue.length) {
+      scrollActiveQueueItem();
+      queueFillTarget = -1;
+      return;
+    }
     const before = queueRendered;
     appendQueue();
-    if (queueRendered === before) break;
-  }
+    if (queueRendered === before) {
+      queueFillTarget = -1;
+      return;
+    }
+    if (queueRendered > queueFillTarget) {
+      scrollActiveQueueItem();
+      queueFillTarget = -1;
+      return;
+    }
+    queueFillTimer = setTimeout(step, 0);
+  };
+  queueFillTimer = setTimeout(step, 0);
+}
+
+function scrollActiveQueueItem() {
+  const view = $('nowView');
+  if (!view || view.hidden) return;
+  const li = $('npQueueList').querySelector('li.active');
+  if (li) li.scrollIntoView({ block: 'nearest' });
 }
 
 function updateQueueActive() {
@@ -1294,12 +1379,12 @@ audio.addEventListener('playing', () => {
   // A próxima faixa entra em memória já; a atual só depois de alguns segundos
   // para não competir com o próprio streaming na largada (e nem tenta em 2G).
   prefetchTrack(nextInQueue());
-  const conn = navigator.connection;
-  if (!conn || !/^((slow-)?2g)$/.test(conn.effectiveType || '')) {
-    setTimeout(() => {
-      if (!audio.paused) prefetchTrack(currentTrack());
-    }, 4000);
-  }
+  clearTimeout(prefetchCurrentTimer);
+  // Um timer só: pular faixas rápido não pode acumular dezenas de timers.
+  prefetchCurrentTimer = setTimeout(() => {
+    prefetchCurrentTimer = null;
+    if (!audio.paused) prefetchTrack(currentTrack());
+  }, 4000);
 });
 audio.addEventListener('loadedmetadata', () => {
   const d = fmtTime(audio.duration || 0);
@@ -1317,7 +1402,7 @@ audio.addEventListener('timeupdate', () => {
   $('npCur').textContent = cur;
   $('dur').textContent = fmtTime(d);
   $('npDur').textContent = fmtTime(d);
-  if (d > 0) {
+  if (d > 0 && !seekDragging) {
     const v = Math.round((audio.currentTime / d) * 1000);
     $('seek').value = v;
     $('npSeek').value = v;
@@ -1350,6 +1435,7 @@ audio.addEventListener('error', () => {
     cancelRecovery();
     audio.dataset.cached = '';
     if (!wantsPlay) return;
+    playingId = t.id;
     audio.src = streamURL(t);
     audio.play().catch(() => {});
     return;
@@ -1391,6 +1477,16 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Enquanto o usuário arrasta o slider, o timeupdate não sobrescreve o valor.
+let seekDragging = false;
+['seek', 'npSeek'].forEach((id) => {
+  const el = $(id);
+  el.addEventListener('pointerdown', () => { seekDragging = true; });
+  el.addEventListener('pointerup', () => { seekDragging = false; });
+  el.addEventListener('pointercancel', () => { seekDragging = false; });
+  el.addEventListener('keyup', () => { seekDragging = false; });
+});
+
 function seekTo(value) {
   const d = audio.duration || 0;
   if (d > 0) audio.currentTime = (Number(value) / 1000) * d;
@@ -1401,8 +1497,10 @@ $('npSeek').addEventListener('input', (e) => seekTo(e.target.value));
 
 $('vol').addEventListener('input', (e) => {
   audio.volume = Number(e.target.value) / 100;
-  savePlayerState();
 });
+// Serializar a fila inteira (milhares de ids) a cada pixel do slider é
+// desperdício: grava só quando solta.
+$('vol').addEventListener('change', savePlayerState);
 
 $('playPause').addEventListener('click', togglePlay);
 $('next').addEventListener('click', next);
@@ -1414,12 +1512,13 @@ $('npPrev').addEventListener('click', prev);
 $('npShuffle').addEventListener('click', toggleShuffle);
 $('npOpen').addEventListener('click', () => {
   const t = currentTrack();
-  if (t) openInFolder(t.id);
+  if (t) openInFolder(t.id, t);
 });
 
 function openNowView() {
   $('nowView').hidden = false;
   renderQueue();
+  if (state.queuePos >= 0) ensureQueueRendered(state.queuePos);
 }
 
 function closeNowView() {
@@ -1490,8 +1589,8 @@ $('albums').addEventListener('click', (e) => {
   openDetail('album', li.dataset.name, { coverId: li.dataset.cover, artist: li.dataset.artist });
 });
 
-async function openInFolder(id) {
-  const t = state.queue.concat(state.tracks).find((x) => x.id === id) || null;
+async function openInFolder(id, track) {
+  const t = track || null;
   try {
     await api('/api/open/' + encodeURIComponent(id), { method: 'POST' });
     toast(t ? 'Pasta aberta: ' + shortTitle(t) : 'Pasta aberta');
@@ -1587,9 +1686,26 @@ $('searchField').addEventListener('change', (e) => {
 
 $('scanBtn').addEventListener('click', startScan);
 
+$('scanStopBtn').addEventListener('click', async () => {
+  try {
+    $('scanStopBtn').disabled = true;
+    await api('/api/scan/cancel', { method: 'POST' });
+    $('scanInfo').textContent = 'cancelando scan…';
+  } catch (err) {
+    $('scanInfo').textContent = err.message;
+  } finally {
+    $('scanStopBtn').disabled = false;
+  }
+});
+
+function setScanRunning(running) {
+  $('scanBtn').disabled = running;
+  $('scanStopBtn').hidden = !running;
+}
+
 async function startScan() {
   try {
-    $('scanBtn').disabled = true;
+    setScanRunning(true);
     $('scanInfo').textContent = 'iniciando scan…';
     await api('/api/scan', { method: 'POST' });
     pollScan();
@@ -1605,14 +1721,15 @@ async function pollScan() {
     const p = await api('/api/scan');
     updateScanText(p);
     if (p.running) {
+      setScanRunning(true);
       state.scanTimer = setTimeout(pollScan, 700);
     } else {
-      $('scanBtn').disabled = false;
+      setScanRunning(false);
       await Promise.all([loadStatus(), loadLibrary(), loadTracks()]);
     }
   } catch (err) {
     $('scanInfo').textContent = 'erro no scan';
-    $('scanBtn').disabled = false;
+    setScanRunning(false);
   }
 }
 
@@ -1622,9 +1739,12 @@ function updateScanText(p) {
     const total = p.total || '…';
     $('scanInfo').textContent = `escaneando ${p.done}/${total} · +${p.added} · erros ${p.errors}`;
     $('scanBtn').disabled = true;
+    $('scanStopBtn').hidden = false;
   } else if (p.finished_at) {
     const removed = p.removed ? ` · -${p.removed} removidos` : '';
-    $('scanInfo').textContent = `scan: ${p.total} arquivos · +${p.added} novos${removed} · ${p.errors} erros`;
+    const canceled = p.error === 'cancelado' ? 'cancelado · ' : '';
+    $('scanInfo').textContent = `${canceled}scan: ${p.total} arquivos · +${p.added} novos${removed} · ${p.errors} erros`;
+    $('scanStopBtn').hidden = true;
   }
 }
 

@@ -133,7 +133,7 @@ func (s *Scanner) Run(ctx context.Context, progress func(Progress)) (Progress, e
 					return
 				default:
 				}
-				t, added, updated, err := s.prepareFile(ctx, path, existing)
+				t, added, updated, err := s.prepareFileSafe(ctx, path, existing)
 				results <- scanResult{path: path, track: t, added: added, updated: updated, err: err}
 			}
 		}()
@@ -300,13 +300,33 @@ func (s *Scanner) prepareFile(ctx context.Context, path string, existing map[str
 	}
 
 	t.DurationMS = s.probeDuration(ctx, path)
-	if t.DurationMS > 0 && t.Size > 0 {
-		t.Bitrate = int(t.Size * 8 / (t.DurationMS / 1000))
-	}
+	t.Bitrate = bitrateBps(t.Size, t.DurationMS)
 
 	updated = meta.ID != ""
 	added = !updated
 	return t, added, updated, nil
+}
+
+// prepareFileSafe isola panics de um arquivo (tag/duração corrompida) para que
+// um único item não derrube o processo: vira erro do scan.
+func (s *Scanner) prepareFileSafe(ctx context.Context, path string, existing map[string]store.TrackMeta) (t store.Track, added, updated bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			t, added, updated, err = store.Track{}, false, false, fmt.Errorf("arquivo ignorado após panic: %v", r)
+		}
+	}()
+	return s.prepareFile(ctx, path, existing)
+}
+
+// bitrateBps calcula o bitrate em bits/s. Duração abaixo de 1 s (jingle,
+// clique, interlúdio) resultava em divisão inteira por zero e derrubava o
+// processo; aqui devolve 0 nesse caso.
+func bitrateBps(size int64, durationMS int64) int {
+	secs := durationMS / 1000
+	if secs <= 0 || size <= 0 {
+		return 0
+	}
+	return int(size * 8 / secs)
 }
 
 func readTags(path string) (meta tag.Metadata, cover []byte, mime string, err error) {
