@@ -162,7 +162,10 @@ function createTrackRow(t, i) {
     <span class="c-artist${t.artist ? ' link' : ''}" data-role="artist" title="${escapeHtml(t.artist)}">${escapeHtml(t.artist || '—')}</span>
     <span class="c-album${t.album ? ' link' : ''}" data-role="album" title="${escapeHtml(t.album)}">${escapeHtml(t.album || '—')}</span>
     <span class="c-time">${fmtDuration(t.duration_ms)}</span>
-    <span class="c-open"><button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button></span>`;
+    <span class="c-open">
+      <button class="open-folder" data-action="next" title="Tocar em seguida" aria-label="Tocar em seguida"><svg viewBox="0 0 24 24"><path d="M3 5h12v2H3zM3 9h12v2H3zM3 13h7v2H3zM17 9h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg></button>
+      <button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button>
+    </span>`;
   return row;
 }
 
@@ -598,6 +601,78 @@ function prev() {
   playQueuePos((state.queuePos - 1 + state.queue.length) % state.queue.length);
 }
 
+// ---- Edição da fila --------------------------------------------------------
+
+// refreshQueue redesenha a fila preservando o scroll. A lista é paginada em
+// blocos (appendQueue), então reconstruir do zero é o caminho simples.
+function refreshQueue() {
+  const ul = $('npQueueList');
+  const top = ul ? ul.scrollTop : 0;
+  renderQueue();
+  if (ul) ul.scrollTop = top;
+  updateQueueActive();
+  updateActiveRows();
+  savePlayerState();
+}
+
+// insertNext põe `tracks` (na ordem dada) logo depois da faixa atual. Faixas
+// que já estavam na fila são movidas, não duplicadas.
+function insertNext(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return;
+  const cur = currentTrack();
+  if (!cur) {
+    // Sem faixa atual não existe "depois": toca a lista a partir do início.
+    state.queue = tracks.slice();
+    state.queuePos = 0;
+    renderQueue();
+    playQueuePos(0);
+    return;
+  }
+  const moving = new Set(tracks.map((t) => t.id));
+  const add = tracks.filter((t) => t.id !== cur.id);
+  if (!add.length) return;
+  const kept = state.queue.filter((t) => t.id === cur.id || !moving.has(t.id));
+  const curIdx = kept.findIndex((t) => t.id === cur.id);
+  const at = (curIdx >= 0 ? curIdx : state.queuePos) + 1;
+  state.queue = kept.slice(0, at).concat(add, kept.slice(at));
+  state.queuePos = curIdx >= 0 ? curIdx : at - 1;
+  refreshQueue();
+}
+
+// removeFromQueue tira a faixa da fila. Se for a que está tocando, o áudio
+// segue normalmente (o próximo item assume o índice) — só a lista muda.
+function removeFromQueue(pos) {
+  if (pos < 0 || pos >= state.queue.length) return;
+  state.queue.splice(pos, 1);
+  if (pos < state.queuePos) {
+    state.queuePos--;
+  } else if (pos === state.queuePos) {
+    if (!state.queue.length) state.queuePos = -1;
+    else if (state.queuePos >= state.queue.length) state.queuePos = state.queue.length - 1;
+  }
+  refreshQueue();
+}
+
+// moveToNext leva um item da fila para logo depois da faixa atual.
+function moveToNext(pos) {
+  const cur = currentTrack();
+  if (!cur || pos < 0 || pos >= state.queue.length || pos === state.queuePos) return;
+  const t = state.queue[pos];
+  const before = state.queuePos;
+  state.queue.splice(pos, 1);
+  const curIdx = state.queue.findIndex((x) => x.id === cur.id);
+  if (curIdx < 0) {
+    // Faixa atual não está mais na fila (removida durante a edição): devolve
+    // o item ao lugar de origem em vez de perdê-lo.
+    state.queue.splice(pos, 0, t);
+    state.queuePos = before;
+    return;
+  }
+  state.queue.splice(curIdx + 1, 0, t);
+  state.queuePos = curIdx;
+  refreshQueue();
+}
+
 function shuffled(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -801,7 +876,11 @@ function appendQueue() {
         <span class="q-artist${t.artist ? ' link' : ''}" data-role="artist">${escapeHtml(t.artist || '')}</span>
       </span>
       <span class="q-time">${fmtDuration(t.duration_ms)}</span>
-      <span class="q-open"><button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button></span>`;
+      <span class="q-actions">
+        <button class="open-folder" data-action="qnext" title="Tocar em seguida" aria-label="Tocar em seguida"><svg viewBox="0 0 24 24"><path d="M3 5h12v2H3zM3 9h12v2H3zM3 13h7v2H3zM17 9h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg></button>
+        <button class="open-folder" data-action="qremove" title="Remover da fila" aria-label="Remover da fila"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+        <button class="open-folder" data-action="open" title="Abrir na pasta" aria-label="Abrir na pasta"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></button>
+      </span>`;
     frag.appendChild(li);
   }
   ul.appendChild(frag);
@@ -962,6 +1041,10 @@ $('npPlay').addEventListener('click', togglePlay);
 $('npNext').addEventListener('click', next);
 $('npPrev').addEventListener('click', prev);
 $('npShuffle').addEventListener('click', toggleShuffle);
+$('npOpen').addEventListener('click', () => {
+  const t = currentTrack();
+  if (t) openInFolder(t.id);
+});
 
 function openNowView() {
   $('nowView').hidden = false;
@@ -1006,6 +1089,8 @@ $('content').addEventListener('scroll', () => {
 $('detailBack').addEventListener('click', closeDetail);
 $('detailPlay').addEventListener('click', () => playDetail(false));
 $('detailShuffle').addEventListener('click', () => playDetail(true));
+// Álbum/artista inteiro logo depois da faixa atual, sem descartar a fila.
+$('detailNext').addEventListener('click', () => insertNext(state.tracks));
 
 $('npArtist').addEventListener('click', () => {
   const t = currentTrack();
@@ -1049,6 +1134,12 @@ $('list').addEventListener('click', (e) => {
     openInFolder(row.dataset.id);
     return;
   }
+  if (e.target.closest('[data-action="next"]')) {
+    e.stopPropagation();
+    const t = state.tracks[Number(row.dataset.index)];
+    if (t) insertNext([t]);
+    return;
+  }
   const role = e.target.closest('[data-role]');
   if (role) {
     const kind = role.dataset.role;
@@ -1069,8 +1160,16 @@ $('list').addEventListener('click', (e) => {
 $('npQueueList').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-pos]');
   if (!li) return;
+  const pos = Number(li.dataset.pos);
+  const action = e.target.closest('[data-action]');
+  if (action && action.dataset.action !== 'open') {
+    e.stopPropagation();
+    if (action.dataset.action === 'qremove') removeFromQueue(pos);
+    else if (action.dataset.action === 'qnext') moveToNext(pos);
+    return;
+  }
   if (e.target.closest('[data-action="open"]')) {
-    const t = state.queue[Number(li.dataset.pos)];
+    const t = state.queue[pos];
     if (t) openInFolder(t.id);
     return;
   }

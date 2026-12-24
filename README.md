@@ -41,8 +41,12 @@ Navegador (UI + decodificação de áudio)
   renderizada em blocos de 150 ao rolar.
 - Modo aleatório ciente do contexto: embaralha só o álbum/artista/busca
   filtrados (ou todas as faixas) e monta a fila de reprodução.
-- Clique na faixa da barra inferior para abrir o player grande, com capa e a
-  fila de reprodução à direita (estilo Elisa).
+- Clique na faixa da barra inferior para abrir o player grande, com capa, a
+  fila de reprodução à direita (estilo Elisa) e atalho para abrir a pasta da
+  faixa atual.
+- Fila editável: cada item tem “tocar em seguida” e “remover da fila”; álbuns e
+  artistas podem ser enfileirados inteiros logo depois da faixa atual
+  (`⏭ Tocar em seguida`) sem descartar a fila em andamento.
 - Faixas recentes ficam em memória (Blob, até 4 faixas e 120 MB no total; a
   faixa atual nunca é despejada) e a reprodução se recupera sozinha de quedas
   curtas de rede, retomando a posição.

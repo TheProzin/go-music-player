@@ -290,7 +290,7 @@ button, input { font: inherit; color: inherit; }
 
 .queue-list li {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto 22px;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
   gap: 10px;
   align-items: center;
   padding: 8px 10px;
@@ -314,7 +314,8 @@ button, input { font: inherit; color: inherit; }
 .queue-list .q-title { font-weight: 550; font-size: 13px; }
 .queue-list .q-artist { font-size: 11px; color: var(--muted); }
 .queue-list .q-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.queue-list .q-open { display: flex; justify-content: flex-end; }
+.q-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.queue-list li:hover .q-actions .open-folder { opacity: 1; }
 .queue-list li:hover .open-folder { opacity: 1; }
 .queue-list li.none { display: block; color: var(--muted); cursor: default; padding: 14px 6px; text-align: center; }
 .queue-list li.none:hover { background: transparent; }
@@ -723,7 +724,7 @@ button, input { font: inherit; color: inherit; }
 
 .track-head, .track {
   display: grid;
-  grid-template-columns: 38px minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1.4fr) 70px 32px;
+  grid-template-columns: 38px minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1.4fr) 70px 54px;
   gap: 12px;
   align-items: center;
 }
@@ -762,7 +763,7 @@ button, input { font: inherit; color: inherit; }
 .c-artist, .c-album { color: #aeb6c3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-time { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 
-.c-open { display: flex; justify-content: flex-end; }
+.c-open { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
 
 .open-folder {
   display: inline-flex;
@@ -1003,7 +1004,7 @@ input[type="range"]::-moz-range-thumb {
   .volume { display: none; }
 
   .c-artist, .c-album { display: none; }
-  .track-head, .track { grid-template-columns: 34px minmax(0, 1fr) 56px 32px; gap: 8px; }
+  .track-head, .track { grid-template-columns: 34px minmax(0, 1fr) 56px 54px; gap: 8px; }
 
   .now-view {
     padding: calc(52px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
@@ -1026,7 +1027,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 520px) {
-  .track-head, .track { grid-template-columns: minmax(0, 1fr) 52px 30px; }
+  .track-head, .track { grid-template-columns: minmax(0, 1fr) 52px 50px; }
   .c-num, .track-head .c-num { display: none; }
   .track-head { padding: 6px 8px; }
   .track { padding: 8px; }
@@ -1038,6 +1039,9 @@ input[type="range"]::-moz-range-thumb {
   .detail-actions .btn { flex: 1 1 auto; }
 
   #shuffle { display: none; }
+
+  /* Na fila estreita os botões de ação valem mais que a duração. */
+  .queue-list .q-time { display: none; }
 
   .seek { grid-template-columns: 38px 1fr 38px; gap: 6px; }
   .np-seek { grid-template-columns: 38px 1fr 38px; }
