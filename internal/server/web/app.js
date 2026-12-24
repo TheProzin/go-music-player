@@ -750,7 +750,7 @@ function queueNextTrack() {
 }
 
 function updateNextLabel() {
-  const el = $('npNext');
+  const el = $('npNextLabel');
   if (!el) return;
   const nxt = queueNextTrack();
   el.textContent = nxt ? 'A seguir: ' + (nxt.title || nxt.id) : '';
