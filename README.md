@@ -46,7 +46,14 @@ Navegador (UI + decodificação de áudio)
   faixa atual.
 - Fila editável: cada item tem “tocar em seguida” e “remover da fila”; álbuns e
   artistas podem ser enfileirados inteiros logo depois da faixa atual
-  (`⏭ Tocar em seguida`) sem descartar a fila em andamento.
+  (`⏭ Tocar em seguida`) ou no fim (`＋ Ao fim da fila`) sem descartar a fila.
+- Arrastar pelo número da faixa reordena a fila; segurar uma faixa (ou clicar
+  com o botão direito) abre um menu com tocar em seguida / adicionar ao fim /
+  abrir na pasta / ir ao álbum ou artista.
+- Aviso rápido (toast) para cada ação na fila, com “Desfazer” ao remover e
+  “Ver fila” para abrir a fila sem trocar de tela.
+- “A seguir: <faixa>” no player grande e modo “pausar após esta faixa”
+  (uma vez só), no cabeçalho da fila.
 - Faixas recentes ficam em memória (Blob, até 4 faixas e 120 MB no total; a
   faixa atual nunca é despejada) e a reprodução se recupera sozinha de quedas
   curtas de rede, retomando a posição.

@@ -11,8 +11,54 @@ const state = {
   queue: [],
   queuePos: -1,
   shuffle: false,
+  pauseAfter: false,
   scanTimer: null,
 };
+
+// ---- Toast ----------------------------------------------------------------
+// Um único aviso por vez, com ação opcional (Desfazer/Ver fila). Existe porque
+// a fila costuma estar fechada: sem ele, "tocar em seguida" ou "remover" não
+// dava nenhum sinal de que funcionou.
+let toastTimer = null;
+let toastActionFn = null;
+
+function toast(message, action, opts) {
+  const box = $('toast');
+  if (!box) return;
+  $('toastText').textContent = message;
+  const btn = $('toastAction');
+  toastActionFn = action && typeof action.fn === 'function' ? action.fn : null;
+  if (toastActionFn) {
+    btn.textContent = (action && action.label) || 'Desfazer';
+    btn.hidden = false;
+  } else {
+    btn.hidden = true;
+    btn.textContent = '';
+  }
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.hidden = true;
+    toastActionFn = null;
+  }, (opts && opts.duration) || (toastActionFn ? 6000 : 3200));
+}
+
+$('toastAction').addEventListener('click', () => {
+  const fn = toastActionFn;
+  toastActionFn = null;
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+  if (fn) fn();
+});
+
+// Deixa o toast disponível para o ui.js (aviso de outra aba) sem duplicar CSS.
+window.gmpToast = toast;
+
+function shortTitle(t, max) {
+  const s = (t && (t.title || t.id)) || 'faixa';
+  max = max || 42;
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -530,11 +576,16 @@ function retryPlayback() {
 
 function playQueuePos(pos) {
   if (pos < 0 || pos >= state.queue.length) return;
-  // Troca manual de faixa descarta a tentativa de recuperação em andamento.
+  // Troca manual de faixa descarta a tentativa de recuperação em andamento e
+  // o "pausar após esta faixa" (a intenção era a faixa anterior).
   cancelRecovery();
   recoverTries = 0;
   resumeAt = 0;
   hideNetState();
+  if (state.pauseAfter) {
+    state.pauseAfter = false;
+    updatePauseAfterUI();
+  }
   wantsPlay = true;
   state.queuePos = pos;
   const t = state.queue[pos];
@@ -588,6 +639,12 @@ function togglePlay() {
 }
 
 function next() {
+  // Avançar na mão cancela o "pausar após esta faixa": a intenção era o fim
+  // natural da faixa que estava tocando.
+  if (state.pauseAfter) {
+    state.pauseAfter = false;
+    updatePauseAfterUI();
+  }
   if (!state.queue.length) return;
   playQueuePos((state.queuePos + 1) % state.queue.length);
 }
@@ -612,7 +669,33 @@ function refreshQueue() {
   if (ul) ul.scrollTop = top;
   updateQueueActive();
   updateActiveRows();
+  updateNextLabel();
   savePlayerState();
+}
+
+function queueSnapshot() {
+  return { queue: state.queue.slice(), queuePos: state.queuePos };
+}
+
+function restoreQueue(snap) {
+  if (!snap) return;
+  state.queue = snap.queue.slice();
+  state.queuePos = snap.queuePos;
+  refreshQueue();
+}
+
+// queueNextTrack devolve a próxima faixa que vai tocar (o next faz wrap).
+function queueNextTrack() {
+  if (!state.queue.length || state.queuePos < 0) return null;
+  if (state.queue.length === 1) return null;
+  return state.queue[(state.queuePos + 1) % state.queue.length] || null;
+}
+
+function updateNextLabel() {
+  const el = $('npNext');
+  if (!el) return;
+  const nxt = queueNextTrack();
+  el.textContent = nxt ? 'A seguir: ' + (nxt.title || nxt.id) : '';
 }
 
 // insertNext põe `tracks` (na ordem dada) logo depois da faixa atual. Faixas
@@ -637,12 +720,43 @@ function insertNext(tracks) {
   state.queue = kept.slice(0, at).concat(add, kept.slice(at));
   state.queuePos = curIdx >= 0 ? curIdx : at - 1;
   refreshQueue();
+  toast(
+    add.length > 1 ? add.length + ' faixas em seguida' : 'Em seguida: ' + shortTitle(add[0]),
+    { label: 'Ver fila', fn: openNowView }
+  );
+}
+
+// appendToQueue manda as faixas para o fim da fila (também movendo, nunca
+// duplicando). É o "adicionar à fila" do YouTube Music, par do "em seguida".
+function appendToQueue(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return;
+  const cur = currentTrack();
+  if (!cur) {
+    state.queue = tracks.slice();
+    state.queuePos = 0;
+    renderQueue();
+    playQueuePos(0);
+    return;
+  }
+  const moving = new Set(tracks.map((t) => t.id));
+  const add = tracks.filter((t) => t.id !== cur.id);
+  if (!add.length) return;
+  const kept = state.queue.filter((t) => t.id === cur.id || !moving.has(t.id));
+  state.queuePos = kept.findIndex((t) => t.id === cur.id);
+  state.queue = kept.concat(add);
+  refreshQueue();
+  toast(
+    add.length > 1 ? add.length + ' faixas ao fim da fila' : 'Ao fim da fila: ' + shortTitle(add[0]),
+    { label: 'Ver fila', fn: openNowView }
+  );
 }
 
 // removeFromQueue tira a faixa da fila. Se for a que está tocando, o áudio
 // segue normalmente (o próximo item assume o índice) — só a lista muda.
 function removeFromQueue(pos) {
   if (pos < 0 || pos >= state.queue.length) return;
+  const snap = queueSnapshot();
+  const t = state.queue[pos];
   state.queue.splice(pos, 1);
   if (pos < state.queuePos) {
     state.queuePos--;
@@ -651,6 +765,7 @@ function removeFromQueue(pos) {
     else if (state.queuePos >= state.queue.length) state.queuePos = state.queue.length - 1;
   }
   refreshQueue();
+  toast('Removida da fila: ' + shortTitle(t), { label: 'Desfazer', fn: () => restoreQueue(snap) });
 }
 
 // moveToNext leva um item da fila para logo depois da faixa atual.
@@ -671,6 +786,7 @@ function moveToNext(pos) {
   state.queue.splice(curIdx + 1, 0, t);
   state.queuePos = curIdx;
   refreshQueue();
+  toast('Em seguida: ' + shortTitle(t), { label: 'Ver fila', fn: openNowView });
 }
 
 function shuffled(arr) {
@@ -732,6 +848,249 @@ function updateShuffleUI() {
   $('shuffle').classList.toggle('active', state.shuffle);
   $('npShuffle').classList.toggle('active', state.shuffle);
 }
+
+// ---- Pausar após a faixa atual ---------------------------------------------
+// Modo de uma vez só (como no Supersonic): pausa no fim natural da faixa e
+// volta ao normal. Avançar na mão também cancela.
+function updatePauseAfterUI() {
+  const btn = $('pauseAfter');
+  if (!btn) return;
+  btn.classList.toggle('active', state.pauseAfter);
+  btn.setAttribute('aria-pressed', state.pauseAfter ? 'true' : 'false');
+}
+
+$('pauseAfter').addEventListener('click', () => {
+  state.pauseAfter = !state.pauseAfter;
+  updatePauseAfterUI();
+  toast(state.pauseAfter ? 'Vou pausar após esta faixa' : 'Pausa após a faixa desativada');
+});
+
+// ---- Menu de contexto (toque longo / botão direito) ------------------------
+let ctxShownAt = 0;
+
+function hideContextMenu() {
+  const menu = $('ctxMenu');
+  if (menu) menu.hidden = true;
+}
+
+function showContextMenu(items, x, y) {
+  const menu = $('ctxMenu');
+  if (!menu || !items.length) return;
+  menu.innerHTML = '';
+  for (const item of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ctx-item' + (item.danger ? ' danger' : '');
+    btn.setAttribute('role', 'menuitem');
+    btn.textContent = item.label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideContextMenu();
+      item.onSelect();
+    });
+    menu.appendChild(btn);
+  }
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+  ctxShownAt = Date.now();
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const menu = $('ctxMenu');
+  if (!menu || menu.hidden) return;
+  if (Date.now() - ctxShownAt < 150) return; // o mesmo toque que abriu
+  if (!e.target.closest('#ctxMenu')) hideContextMenu();
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideContextMenu();
+});
+window.addEventListener('resize', hideContextMenu);
+$('npQueueList').addEventListener('scroll', hideContextMenu, { passive: true });
+
+// attachLongPress abre o menu depois de 500 ms com o dedo parado. Um clique
+// logo depois é engolido para não tocar a faixa sem querer.
+function attachLongPress(container, selector, buildItems) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClickUntil = 0;
+
+  container.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const item = e.target.closest(selector);
+    if (!item) return;
+    // Botões e a alça de arrastar têm ação própria; não abrem o menu.
+    if (e.target.closest('button') || e.target.closest('.q-num')) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      const items = buildItems(item);
+      if (!items.length) return;
+      suppressClickUntil = Date.now() + 700;
+      showContextMenu(items, startX, startY);
+      if (navigator.vibrate) navigator.vibrate(10);
+    }, 500);
+  });
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  container.addEventListener('pointermove', (e) => {
+    if (!timer) return;
+    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) cancel();
+  });
+  container.addEventListener('pointerup', cancel);
+  container.addEventListener('pointercancel', cancel);
+  container.addEventListener('scroll', cancel, { passive: true });
+
+  container.addEventListener('click', (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+
+  container.addEventListener('contextmenu', (e) => {
+    const item = e.target.closest(selector);
+    if (!item) return;
+    e.preventDefault();
+    suppressClickUntil = Date.now() + 700;
+    showContextMenu(buildItems(item), e.clientX, e.clientY);
+  });
+}
+
+function albumLinkItems(t) {
+  const items = [];
+  if (t.album) {
+    const alb = (state.albums || []).find((a) => a.name === t.album);
+    items.push({
+      label: 'Ir para o álbum',
+      onSelect: () => {
+        closeNowView();
+        openDetail('album', t.album, { coverId: (alb && alb.cover_id) || '', artist: (alb && alb.artist) || t.artist });
+      },
+    });
+  }
+  if (t.artist) {
+    items.push({
+      label: 'Ir para o artista',
+      onSelect: () => {
+        closeNowView();
+        openDetail('artist', t.artist);
+      },
+    });
+  }
+  return items;
+}
+
+attachLongPress($('list'), '.track', (row) => {
+  const t = state.tracks[Number(row.dataset.index)];
+  if (!t) return [];
+  return [
+    { label: 'Tocar em seguida', onSelect: () => insertNext([t]) },
+    { label: 'Adicionar ao fim da fila', onSelect: () => appendToQueue([t]) },
+    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id) },
+    ...albumLinkItems(t),
+  ];
+});
+
+attachLongPress($('npQueueList'), 'li[data-pos]', (li) => {
+  const pos = Number(li.dataset.pos);
+  const t = state.queue[pos];
+  if (!t) return [];
+  return [
+    { label: 'Tocar em seguida', onSelect: () => moveToNext(pos) },
+    { label: 'Remover da fila', danger: true, onSelect: () => removeFromQueue(pos) },
+    { label: 'Abrir na pasta', onSelect: () => openInFolder(t.id) },
+    ...albumLinkItems(t),
+  ];
+});
+
+// ---- Reordenar a fila arrastando ------------------------------------------
+// O número da faixa é a alça: arrastar pelo número move o item. Só a parte já
+// renderizada pode ser arrastada, então o índice alvo é sempre < queueRendered.
+let queueDrag = null;
+let suppressQueueClickUntil = 0;
+
+function queueDragEnd() {
+  window.removeEventListener('pointermove', queueDragMove);
+  window.removeEventListener('pointerup', queueDragEnd);
+  window.removeEventListener('pointercancel', queueDragEnd);
+  const drag = queueDrag;
+  queueDrag = null;
+  if (!drag) return;
+  drag.li.classList.remove('dragging');
+  const ul = $('npQueueList');
+  if (!ul) return;
+  if (!drag.moved) return;
+  const ids = [...ul.querySelectorAll('li[data-id]')].map((li) => li.dataset.id);
+  const from = state.queue.findIndex((t) => t.id === drag.id);
+  const to = ids.indexOf(drag.id);
+  if (from < 0 || to < 0 || from === to) {
+    refreshQueue();
+    return;
+  }
+  const cur = currentTrack();
+  const [moved] = state.queue.splice(from, 1);
+  state.queue.splice(to, 0, moved);
+  state.queuePos = cur ? state.queue.findIndex((t) => t.id === cur.id) : state.queuePos;
+  suppressQueueClickUntil = Date.now() + 400;
+  refreshQueue();
+}
+
+function queueDragMove(e) {
+  const drag = queueDrag;
+  if (!drag) return;
+  const ul = $('npQueueList');
+  if (!ul) return;
+  const items = [...ul.querySelectorAll('li[data-pos]')].filter((li) => li !== drag.li);
+  let before = null;
+  for (const li of items) {
+    const r = li.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) {
+      before = li;
+      break;
+    }
+  }
+  if (before) {
+    if (before.previousElementSibling !== drag.li) {
+      ul.insertBefore(drag.li, before);
+      drag.moved = true;
+    }
+  } else if (ul.lastElementChild !== drag.li) {
+    ul.appendChild(drag.li);
+    drag.moved = true;
+  }
+  // Autoscroll perto das bordas para alcançar itens fora da área visível.
+  if (e.clientY < 90) ul.scrollTop -= 12;
+  else if (e.clientY > window.innerHeight - 90) ul.scrollTop += 12;
+}
+
+$('npQueueList').addEventListener('pointerdown', (e) => {
+  const num = e.target.closest('.q-num');
+  if (!num) return;
+  const li = num.closest('li[data-pos]');
+  if (!li || !li.dataset.id) return;
+  e.preventDefault();
+  hideContextMenu();
+  queueDrag = { li, id: li.dataset.id, moved: false };
+  li.classList.add('dragging');
+  if (li.setPointerCapture) {
+    try { li.setPointerCapture(e.pointerId); } catch (_) {}
+  }
+  window.addEventListener('pointermove', queueDragMove);
+  window.addEventListener('pointerup', queueDragEnd);
+  window.addEventListener('pointercancel', queueDragEnd);
+});
 
 const PLAYER_KEY = 'gmp.player';
 let saveTimer = null;
@@ -824,6 +1183,7 @@ function updateNow(t) {
     }
   });
   document.title = t.title ? `${t.title} — ${t.artist ? t.artist + ' · ' : ''}go-music-player` : 'go-music-player';
+  updateNextLabel();
   updateMediaSession(t);
 }
 
@@ -841,6 +1201,7 @@ const QUEUE_CHUNK = 200;
 let queueRendered = 0;
 
 function renderQueue() {
+  updateNextLabel();
   const ul = $('npQueueList');
   const count = $('npQueueCount');
   if (count) count.textContent = state.queue.length ? `${state.queue.length} faixas` : '';
@@ -869,6 +1230,7 @@ function appendQueue() {
     const li = document.createElement('li');
     if (i === state.queuePos) li.classList.add('active');
     li.dataset.pos = i;
+    li.dataset.id = t.id;
     li.innerHTML = `
       <span class="q-num">${i === state.queuePos ? '♪' : i + 1}</span>
       <span class="q-meta">
@@ -913,7 +1275,16 @@ function updateQueueActive() {
 
 audio.addEventListener('play', setPlayIcon);
 audio.addEventListener('pause', setPlayIcon);
-audio.addEventListener('ended', next);
+audio.addEventListener('ended', () => {
+  if (state.pauseAfter) {
+    state.pauseAfter = false;
+    updatePauseAfterUI();
+    audio.pause();
+    toast('Pausado após a faixa');
+    return;
+  }
+  next();
+});
 audio.addEventListener('playing', () => {
   resumeAt = 0;
   cancelRecovery();
@@ -1091,6 +1462,7 @@ $('detailPlay').addEventListener('click', () => playDetail(false));
 $('detailShuffle').addEventListener('click', () => playDetail(true));
 // Álbum/artista inteiro logo depois da faixa atual, sem descartar a fila.
 $('detailNext').addEventListener('click', () => insertNext(state.tracks));
+$('detailAppend').addEventListener('click', () => appendToQueue(state.tracks));
 
 $('npArtist').addEventListener('click', () => {
   const t = currentTrack();
@@ -1119,10 +1491,12 @@ $('albums').addEventListener('click', (e) => {
 });
 
 async function openInFolder(id) {
+  const t = state.queue.concat(state.tracks).find((x) => x.id === id) || null;
   try {
     await api('/api/open/' + encodeURIComponent(id), { method: 'POST' });
+    toast(t ? 'Pasta aberta: ' + shortTitle(t) : 'Pasta aberta');
   } catch (err) {
-    alert('Não foi possível abrir a pasta: ' + err.message);
+    toast('Não foi possível abrir a pasta: ' + err.message);
   }
 }
 
@@ -1158,6 +1532,7 @@ $('list').addEventListener('click', (e) => {
 });
 
 $('npQueueList').addEventListener('click', (e) => {
+  if (Date.now() < suppressQueueClickUntil) return;
   const li = e.target.closest('li[data-pos]');
   if (!li) return;
   const pos = Number(li.dataset.pos);

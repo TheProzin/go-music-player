@@ -142,12 +142,18 @@
   function showDuplicate() {
     if (duplicateNotified) return;
     duplicateNotified = true;
+    var msg = 'Outra aba do ' + APP + ' também está aberta. Esta continua funcionando.';
+    // O app.js expõe o toast padrão; sem ele, cai no aviso inline abaixo.
     var paint = function () {
+      if (typeof window.gmpToast === 'function') {
+        window.gmpToast(msg, null, { duration: 8000 });
+        return;
+      }
       if (document.getElementById('ui-duplicate')) return;
       var el = document.createElement('div');
       el.id = 'ui-duplicate';
       el.setAttribute('role', 'status');
-      el.textContent = 'Outra aba do ' + APP + ' também está aberta. Esta continua funcionando.';
+      el.textContent = msg;
       el.style.cssText = [
         'position:fixed', 'right:16px', 'bottom:16px', 'z-index:2147483647',
         'max-width:340px', 'padding:10px 14px',

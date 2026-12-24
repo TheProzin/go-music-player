@@ -54,6 +54,7 @@
               <button id="detailPlay" class="btn primary">▶ Tocar</button>
               <button id="detailShuffle" class="btn">Aleatório</button>
               <button id="detailNext" class="btn" title="Colocar estas faixas logo depois da atual">⏭ Tocar em seguida</button>
+              <button id="detailAppend" class="btn" title="Adicionar estas faixas ao fim da fila">＋ Ao fim da fila</button>
             </div>
           </div>
         </div>
@@ -123,6 +124,7 @@
         <div id="npTitle" class="np-title">Nada tocando</div>
         <div id="npArtist" class="np-artist link"></div>
         <div id="npAlbum" class="np-album link"></div>
+        <div id="npNext" class="np-next" aria-live="polite"></div>
       </div>
       <div class="np-seek">
         <span id="npCur">0:00</span>
@@ -151,10 +153,22 @@
     <aside class="np-queue">
       <div class="np-queue-head">
         <span>Fila de reprodução</span>
-        <span id="npQueueCount" class="muted"></span>
+        <div class="np-queue-tools">
+          <span id="npQueueCount" class="muted"></span>
+          <button id="pauseAfter" class="ctrl small" type="button" title="Pausar após esta faixa" aria-label="Pausar após esta faixa" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+          </button>
+        </div>
       </div>
       <ul id="npQueueList" class="queue-list"></ul>
     </aside>
+  </div>
+
+  <div id="ctxMenu" class="ctx-menu" role="menu" hidden></div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toastText"></span>
+    <button id="toastAction" class="toast-action" type="button" hidden></button>
   </div>
 
   <div id="configModal" class="modal" hidden>

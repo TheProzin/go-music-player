@@ -1066,3 +1066,75 @@ input[type="range"]::-moz-range-thumb {
 @media (hover: none) {
   .open-folder { opacity: 1; }
 }
+
+/* ---- Toast (aviso rápido com ação opcional) ------------------------------ */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 520px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+  font-size: 13px;
+  color: var(--text);
+}
+.toast[hidden] { display: none; }
+.toast-action {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px;
+  white-space: nowrap;
+}
+.toast-action[hidden] { display: none; }
+
+/* ---- Menu de contexto (toque longo / botão direito) ---------------------- */
+.ctx-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 200px;
+  max-width: 280px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .6);
+}
+.ctx-menu[hidden] { display: none; }
+.ctx-item {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ctx-item:hover, .ctx-item:focus-visible { background: var(--panel); }
+.ctx-item.danger { color: #fca5a5; }
+
+/* ---- "A seguir" no player e ferramentas da fila -------------------------- */
+.np-next { margin-top: 8px; min-height: 1em; font-size: 12px; color: var(--muted); }
+.np-queue-tools { display: flex; align-items: center; gap: 6px; }
+.ctrl.small { width: 26px; height: 26px; }
+.ctrl.small svg { width: 14px; height: 14px; }
+#pauseAfter.active { color: var(--accent); background: var(--panel-2); }
+
+/* O número da faixa é a alça de reordenação. */
+.queue-list .q-num { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.queue-list li.dragging { opacity: .55; background: var(--panel-2); }
