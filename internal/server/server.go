@@ -344,7 +344,7 @@ func revealInFileManager(path string) error {
 	if err != nil {
 		abs = path
 	}
-	uri := (&url.URL{Scheme: "file", Path: abs}).String()
+	uri := fileURI(abs)
 
 	if dbus, err := exec.LookPath("dbus-send"); err == nil {
 		cmd := exec.Command(dbus, "--session",
@@ -360,14 +360,36 @@ func revealInFileManager(path string) error {
 		}
 	}
 
-	if xdg, err := exec.LookPath("xdg-open"); err == nil {
-		cmd := exec.Command(xdg, filepath.Dir(abs))
+	// Sem seleção: ao menos abre a pasta da faixa.
+	return launchFileManager(filepath.Dir(abs))
+}
+
+// fileURI monta a URI file:// do caminho pronto para o FileManager1.
+//
+// O Thunar 4.18 trata cada URI recebida no ShowItems como lista separada por
+// vírgulas. Uma vírgula no nome do arquivo (comum em "Artista A, Artista B")
+// faz o handler dividir a URI e cair com segfault, então escapamos a vírgula.
+func fileURI(abs string) string {
+	uri := (&url.URL{Scheme: "file", Path: abs}).String()
+	return strings.ReplaceAll(uri, ",", "%2C")
+}
+
+// launchFileManager abre a pasta no gerenciador de arquivos padrão.
+func launchFileManager(dir string) error {
+	if thunar, err := exec.LookPath("thunar"); err == nil {
+		cmd := exec.Command(thunar, dir)
 		if err := cmd.Start(); err == nil {
 			go func() { _ = cmd.Wait() }()
 			return nil
 		}
 	}
-
+	if xdg, err := exec.LookPath("xdg-open"); err == nil {
+		cmd := exec.Command(xdg, dir)
+		if err := cmd.Start(); err == nil {
+			go func() { _ = cmd.Wait() }()
+			return nil
+		}
+	}
 	return errors.New("gerenciador de arquivos não disponível")
 }
 
