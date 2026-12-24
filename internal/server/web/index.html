@@ -80,6 +80,7 @@
         <div id="nowTitle" class="now-title">Nada tocando</div>
         <div id="nowArtist" class="now-artist"></div>
       </div>
+      <span id="netState" class="net-state" hidden aria-live="polite"></span>
     </div>
     <div class="center">
       <div class="controls">
@@ -107,7 +108,7 @@
       <span>🔊</span>
       <input id="vol" type="range" min="0" max="100" value="100">
     </div>
-    <audio id="audio" preload="metadata"></audio>
+    <audio id="audio" preload="auto"></audio>
   </footer>
 
   <div id="nowView" class="now-view" hidden>

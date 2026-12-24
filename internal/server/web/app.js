@@ -344,11 +344,202 @@ function isCurrent(t) {
   return !!cur && !!t && cur.id === t.id;
 }
 
+// ---- Cache local das faixas (prefetch) ------------------------------------
+// Guarda o arquivo inteiro num Blob para a faixa sobreviver a uma queda curta
+// de rede. É só otimização: qualquer falha no caminho é ignorada.
+const PREFETCH_MAX = 4; // faixas
+// Teto agregado de memória: o cache inteiro (não cada faixa) não passa disso.
+// Com 120 MB cabem 4 FLACs grandes ou muitas dezenas de MP3.
+const PREFETCH_TOTAL_BYTES = 120 * 1024 * 1024;
+const blobURLs = new Map(); // id -> objectURL
+const blobBytes = new Map(); // id -> tamanho do blob (para o teto agregado)
+const prefetching = new Map(); // id -> AbortController do download em andamento
+const prefetchOrder = []; // ordem LRU (mais antigo primeiro)
+let prefetchBytes = 0; // soma dos blobs guardados
+// Teto de downloads simultâneos: pular faixas rápido não pode abrir uma dúzia
+// de fetch()s competindo com a faixa que está tocando.
+const PREFETCH_INFLIGHT = 2;
+
+function streamURL(t) {
+  return '/api/stream/' + encodeURIComponent(t.id);
+}
+
+function cachedSrc(t) {
+  return (t && blobURLs.get(t.id)) || '';
+}
+
+// Remove um blob do cache revogando a URL (usado na LRU e em erro de decode).
+function dropCached(id) {
+  const url = blobURLs.get(id);
+  if (url) URL.revokeObjectURL(url);
+  blobURLs.delete(id);
+  prefetchBytes = Math.max(0, prefetchBytes - (blobBytes.get(id) || 0));
+  blobBytes.delete(id);
+  const i = prefetchOrder.indexOf(id);
+  if (i >= 0) prefetchOrder.splice(i, 1);
+}
+
+// oldestEvictable devolve a entrada mais antiga que não seja a faixa atual
+// (revogar o blob em reprodução quebraria o áudio).
+function oldestEvictable() {
+  const cur = currentTrack();
+  return prefetchOrder.find((id) => !cur || id !== cur.id) || '';
+}
+
+// makeRoom despeja as faixas mais antigas antes de baixar uma nova, para o
+// cache nunca passar do teto agregado nem do número de faixas.
+function makeRoom(bytes) {
+  // Não adianta despejar o cache inteiro por uma faixa que nunca caberia.
+  if (bytes > PREFETCH_TOTAL_BYTES) return;
+  while (prefetchOrder.length >= PREFETCH_MAX ||
+         (bytes > 0 && prefetchBytes + bytes > PREFETCH_TOTAL_BYTES)) {
+    const victim = oldestEvictable();
+    if (!victim) return; // só sobrou a faixa atual: não dá para abrir espaço
+    dropCached(victim);
+  }
+}
+
+function trimPrefetch() {
+  const cur = currentTrack();
+  if (cur) {
+    // A faixa atual nunca é descartada: vira a mais recente na LRU.
+    const i = prefetchOrder.indexOf(cur.id);
+    if (i >= 0) {
+      prefetchOrder.splice(i, 1);
+      prefetchOrder.push(cur.id);
+    }
+  }
+  while (prefetchOrder.length > PREFETCH_MAX) {
+    const victim = oldestEvictable();
+    if (!victim) break;
+    dropCached(victim);
+  }
+  while (prefetchBytes > PREFETCH_TOTAL_BYTES && prefetchOrder.length) {
+    const victim = oldestEvictable();
+    if (!victim) break;
+    dropCached(victim);
+  }
+}
+
+async function prefetchTrack(t) {
+  if (!t || !t.id) return;
+  if (blobURLs.has(t.id) || prefetching.has(t.id)) return;
+  // Faixa maior que o orçamento inteiro nunca entra: não caberia de jeito nenhum.
+  if (t.size > PREFETCH_TOTAL_BYTES) return;
+  if (prefetching.size >= PREFETCH_INFLIGHT) return;
+  const conn = navigator.connection;
+  if (conn && conn.saveData) return;
+
+  // Abre espaço ANTES do download (t.size é estimativa; trimPrefetch ajusta
+  // depois com o tamanho real do blob).
+  makeRoom(t.size);
+
+  const ctl = new AbortController();
+  prefetching.set(t.id, ctl);
+  try {
+    const res = await fetch(streamURL(t), { credentials: 'same-origin', signal: ctl.signal });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    if (!blob.size) return;
+    blobURLs.set(t.id, URL.createObjectURL(blob));
+    blobBytes.set(t.id, blob.size);
+    prefetchBytes += blob.size;
+    prefetchOrder.push(t.id);
+    trimPrefetch();
+  } catch (_) {
+    // Prefetch é otimização: falhou ou foi abortado, toca pela rede normalmente.
+  } finally {
+    prefetching.delete(t.id);
+  }
+}
+
+// abortPrefetch cancela downloads que não interessam mais (troca de faixa) e
+// evita que eles continuem ocupando banda.
+function abortPrefetch(keepIds) {
+  for (const [id, ctl] of prefetching) {
+    if (keepIds && keepIds.has(id)) continue;
+    ctl.abort();
+    prefetching.delete(id);
+  }
+}
+
+function nextInQueue() {
+  if (!state.queue.length || state.queuePos < 0) return null;
+  return state.queue[(state.queuePos + 1) % state.queue.length] || null;
+}
+
+// ---- Recuperação automática de rede ---------------------------------------
+let recoverTimer = null;
+let recoverTries = 0;
+let resumeAt = 0;
+let playingSince = 0;
+
+// wantsPlay é a intenção do usuário ("eu mandei tocar"). Vem de comandos
+// explícitos (botões e Media Session) e é confirmado pelo evento 'playing'.
+// Nunca é derivado de 'pause': uma queda de rede também pausa o elemento, e
+// usar isso como sinal faria a recuperação desistir — ou retomar o que o
+// usuário pausou.
+let wantsPlay = false;
+
+function showNetState(text) {
+  const el = $('netState');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function hideNetState() {
+  const el = $('netState');
+  if (!el) return;
+  el.hidden = true;
+  el.textContent = '';
+}
+
+function cancelRecovery() {
+  clearTimeout(recoverTimer);
+  recoverTimer = null;
+}
+
+// Reagenda o src atual com backoff, guardando a posição para retomar depois.
+function retryPlayback() {
+  const t = currentTrack();
+  // Sem intenção de tocar (usuário pausou) não há o que recuperar.
+  if (!t || !audio.src || !wantsPlay) return;
+  cancelRecovery();
+  if (recoverTries > 6) {
+    showNetState('sem conexão');
+    return;
+  }
+  const delay = [400, 800, 1600, 3000, 5000, 5000][Math.min(recoverTries, 5)];
+  resumeAt = audio.currentTime || resumeAt;
+  recoverTries++;
+  showNetState('reconectando…');
+  recoverTimer = setTimeout(() => {
+    recoverTimer = null;
+    const cur = currentTrack();
+    if (!cur) return;
+    const src = cachedSrc(cur);
+    audio.src = src || (streamURL(cur) + '?r=' + recoverTries);
+    audio.dataset.cached = src ? '1' : '';
+    audio.play().catch(() => {});
+  }, delay);
+}
+
 function playQueuePos(pos) {
   if (pos < 0 || pos >= state.queue.length) return;
+  // Troca manual de faixa descarta a tentativa de recuperação em andamento.
+  cancelRecovery();
+  recoverTries = 0;
+  resumeAt = 0;
+  hideNetState();
+  wantsPlay = true;
   state.queuePos = pos;
   const t = state.queue[pos];
-  audio.src = '/api/stream/' + encodeURIComponent(t.id);
+  // Downloads antigos não interessam mais: só a faixa nova e a próxima.
+  abortPrefetch(new Set([t.id, (nextInQueue() || {}).id]));
+  const cached = cachedSrc(t);
+  audio.src = cached || streamURL(t);
+  audio.dataset.cached = cached ? '1' : '';
   audio.play().catch(() => {});
   updateNow(t);
   const idx = state.tracks.findIndex((x) => x.id === t.id);
@@ -373,8 +564,24 @@ function togglePlay() {
     else if (state.tracks.length) playIndex(0);
     return;
   }
-  if (audio.paused) audio.play().catch(() => {});
-  else audio.pause();
+  if (audio.paused) {
+    wantsPlay = true;
+    // Depois de um erro fatal o elemento só volta a tocar com o src recarregado.
+    if (audio.error && currentTrack()) {
+      const t = currentTrack();
+      const cached = cachedSrc(t);
+      recoverTries = 0;
+      audio.src = cached || streamURL(t);
+      audio.dataset.cached = cached ? '1' : '';
+    }
+    audio.play().catch(() => {});
+  } else {
+    wantsPlay = false;
+    resumeAt = 0;
+    audio.pause();
+    cancelRecovery();
+    hideNetState();
+  }
 }
 
 function next() {
@@ -496,9 +703,13 @@ function restorePlayerState() {
       state.queue = queue;
       state.queuePos = Math.min(Math.max(0, saved.pos | 0), queue.length - 1);
       const cur = state.queue[state.queuePos];
-      audio.src = '/api/stream/' + encodeURIComponent(cur.id);
+      const cached = cachedSrc(cur);
+      audio.src = cached || streamURL(cur);
+      audio.dataset.cached = cached ? '1' : '';
       updateNow(cur);
       audio.load();
+      // Sem blob ainda: baixa em background sem bloquear o carregamento.
+      if (!cached) prefetchTrack(cur);
       updateActiveRows();
       renderQueue();
     }
@@ -624,10 +835,30 @@ function updateQueueActive() {
 audio.addEventListener('play', setPlayIcon);
 audio.addEventListener('pause', setPlayIcon);
 audio.addEventListener('ended', next);
+audio.addEventListener('playing', () => {
+  resumeAt = 0;
+  cancelRecovery();
+  hideNetState();
+  wantsPlay = true;
+  playingSince = Date.now();
+  // A próxima faixa entra em memória já; a atual só depois de alguns segundos
+  // para não competir com o próprio streaming na largada (e nem tenta em 2G).
+  prefetchTrack(nextInQueue());
+  const conn = navigator.connection;
+  if (!conn || !/^((slow-)?2g)$/.test(conn.effectiveType || '')) {
+    setTimeout(() => {
+      if (!audio.paused) prefetchTrack(currentTrack());
+    }, 4000);
+  }
+});
 audio.addEventListener('loadedmetadata', () => {
   const d = fmtTime(audio.duration || 0);
   $('dur').textContent = d;
   $('npDur').textContent = d;
+  if (resumeAt > 0) {
+    const dur = audio.duration || resumeAt;
+    audio.currentTime = Math.max(0, Math.min(resumeAt, dur - 0.25));
+  }
 });
 audio.addEventListener('timeupdate', () => {
   const d = audio.duration || 0;
@@ -640,6 +871,73 @@ audio.addEventListener('timeupdate', () => {
     const v = Math.round((audio.currentTime / d) * 1000);
     $('seek').value = v;
     $('npSeek').value = v;
+  }
+  // Tocar por mais de 2s sem erro confirma que a conexão voltou.
+  if (recoverTries > 0 && playingSince && Date.now() - playingSince > 2000 &&
+      !audio.paused && !audio.error) {
+    recoverTries = 0;
+    hideNetState();
+  }
+});
+
+audio.addEventListener('error', () => {
+  const t = currentTrack();
+  if (!t) return;
+  // Decodificação/format inválido é fatal: repetir só gasta ~30 s e mostra
+  // "reconectando" enganoso. Avisa e para; o usuário decide (next ou play).
+  const code = audio.error && audio.error.code;
+  if (code === 3) { // MediaError.MEDIA_ERR_DECODE
+    cancelRecovery();
+    wantsPlay = false;
+    showNetState('falha ao tocar');
+    return;
+  }
+  if (audio.dataset.cached === '1') {
+    // Blob inválido: descarta do cache. Se o usuário pausou, só invalida —
+    // trocar o src agora jogaria a posição para o início.
+    dropCached(t.id);
+    recoverTries = 0;
+    cancelRecovery();
+    audio.dataset.cached = '';
+    if (!wantsPlay) return;
+    audio.src = streamURL(t);
+    audio.play().catch(() => {});
+    return;
+  }
+  retryPlayback();
+});
+
+// Queda de rede: mostra o aviso sem resetar o src a cada stalled; quem
+// reagenda a reprodução é o listener de error (ou o evento online).
+function onNetworkHiccup() {
+  if (navigator.onLine === false || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+    showNetState('reconectando…');
+  }
+}
+audio.addEventListener('stalled', onNetworkHiccup);
+audio.addEventListener('waiting', onNetworkHiccup);
+
+// needsRecovery cobre tanto o erro explícito quanto o stall silencioso: quando
+// o buffer acaba, o elemento pode ficar pausado sem 'error' imediato.
+function needsRecovery() {
+  if (!wantsPlay || !currentTrack()) return false;
+  if (audio.error) return true;
+  // Sem 'error': o buffer pode ter esgotado e o elemento ficou parado no meio
+  // da faixa (currentTime > 0 evita disparar em cima do load inicial).
+  return audio.paused && !audio.ended && audio.currentTime > 0;
+}
+
+window.addEventListener('online', () => {
+  if (needsRecovery()) {
+    recoverTries = 0;
+    retryPlayback();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && needsRecovery()) {
+    recoverTries = 0;
+    retryPlayback();
   }
 });
 
@@ -1138,8 +1436,9 @@ if ('mediaSession' in navigator) {
       navigator.mediaSession.setActionHandler(action, fn);
     } catch (_) {}
   };
-  handle('play', () => audio.play().catch(() => {}));
-  handle('pause', () => audio.pause());
+  // Teclas/fones de mídia também contam como intenção explícita.
+  handle('play', () => { wantsPlay = true; audio.play().catch(() => {}); });
+  handle('pause', () => { wantsPlay = false; audio.pause(); });
   handle('previoustrack', prev);
   handle('nexttrack', next);
   handle('seekto', (d) => {

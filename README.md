@@ -43,6 +43,9 @@ Navegador (UI + decodificação de áudio)
   filtrados (ou todas as faixas) e monta a fila de reprodução.
 - Clique na faixa da barra inferior para abrir o player grande, com capa e a
   fila de reprodução à direita (estilo Elisa).
+- Faixas recentes ficam em memória (Blob, até 4 faixas e 120 MB no total; a
+  faixa atual nunca é despejada) e a reprodução se recupera sozinha de quedas
+  curtas de rede, retomando a posição.
 
 ## Rodando
 
