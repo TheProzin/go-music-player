@@ -39,8 +39,9 @@ Navegador (UI + decodificação de áudio)
   consumo de memória do navegador.
 - UI em HTML/CSS/JS puro, sem framework e sem Electron. A lista de faixas é
   renderizada em blocos de 150 ao rolar.
-- Modo aleatório ciente do contexto: embaralha só o álbum/artista/busca
-  filtrados (ou todas as faixas) e monta a fila de reprodução.
+- Modo aleatório opera sobre a fila atual: ligar mantém o conjunto de faixas
+  (só embaralha o que ainda vai tocar, preservando o que já passou) e desligar
+  devolve exatamente a ordem anterior — inclusive depois de recarregar a página.
 - Clique na faixa da barra inferior para abrir o player grande, com capa, a
   fila de reprodução à direita (estilo Elisa) e atalho para abrir a pasta da
   faixa atual.

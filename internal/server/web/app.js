@@ -19,6 +19,7 @@ const state = {
   queue: [],
   queuePos: -1,
   shuffle: false,
+  shuffleBase: null, // ordem original do conjunto da fila, p/ desligar o aleatório
   pauseAfter: false,
   scanTimer: null,
 };
@@ -393,14 +394,21 @@ function renderDetail() {
   }
 }
 
-function playDetail(shuffle) {
+function playDetail(forceShuffle) {
   if (!state.tracks.length) return;
-  state.queue = shuffle ? shuffled(state.tracks) : state.tracks.slice();
-  state.queuePos = 0;
-  if (shuffle) {
+  const list = state.tracks.slice();
+  state.shuffleBase = state.shuffle || forceShuffle ? list.slice() : null;
+  if (forceShuffle) {
     state.shuffle = true;
-    updateShuffleUI();
+    state.queue = shuffled(list);
+  } else if (state.shuffle) {
+    // Aleatório ligado: a primeira toca em ordem e o resto vem embaralhado.
+    state.queue = [list[0]].concat(shuffled(list.slice(1)));
+  } else {
+    state.queue = list;
   }
+  state.queuePos = 0;
+  updateShuffleUI();
   renderQueue();
   playQueuePos(0);
 }
@@ -655,6 +663,11 @@ function playIndex(i) {
   if (i < 0 || i >= state.tracks.length) return;
   state.queue = state.tracks.slice();
   state.queuePos = i;
+  state.shuffleBase = state.shuffle ? state.queue.slice() : null;
+  if (state.shuffle) {
+    // Histórico até a faixa clicada fica; o que vem depois é embaralhado.
+    state.queue = state.queue.slice(0, i + 1).concat(shuffled(state.queue.slice(i + 1)));
+  }
   renderQueue();
   playQueuePos(i);
 }
@@ -861,49 +874,48 @@ function shuffled(arr) {
 }
 
 function toggleShuffle() {
-  state.shuffle = !state.shuffle;
-  updateShuffleUI();
-  if (!state.tracks.length) {
-    savePlayerState();
-    return;
-  }
-
   const cur = currentTrack();
+  state.shuffle = !state.shuffle;
+
   if (state.shuffle) {
-    const rest = state.tracks.filter((t) => !cur || t.id !== cur.id);
-    const queue = shuffled(rest);
-    if (cur) {
-      // Faixa atual vai para o topo da fila sem chamar playQueuePos: o áudio
-      // continua no mesmo src e não reinicia a música.
-      queue.unshift(cur);
-      state.queue = queue;
-      state.queuePos = 0;
-      renderQueue();
-      updateActiveRows();
-      ensureQueueRendered(0);
-      updateQueueActive();
-    } else {
-      state.queue = queue;
-      state.queuePos = 0;
-      renderQueue();
-      playQueuePos(0);
+    // Aleatório trabalha sobre a fila atual (não sobre a lista da tela): o
+    // conjunto de faixas não muda, só a ordem do que ainda vai tocar. O que já
+    // passou fica para trás para o "anterior" continuar fazendo sentido.
+    if (!state.shuffleBase) state.shuffleBase = state.queue.slice();
+    if (state.queue.length) {
+      const head = state.queuePos >= 0 ? state.queue.slice(0, state.queuePos) : [];
+      const tailFrom = state.queuePos >= 0 ? state.queuePos + 1 : 0;
+      const tail = shuffled(state.queue.slice(tailFrom));
+      state.queue = cur ? head.concat([cur], tail) : shuffled(state.queue.slice());
+      state.queuePos = cur ? head.length : -1;
     }
   } else {
-    state.queue = state.tracks.slice();
-    if (cur) {
-      const pos = state.tracks.findIndex((t) => t.id === cur.id);
-      state.queuePos = pos >= 0 ? pos : 0;
-      renderQueue();
-      // Só reposiciona a fila na faixa atual; não recarrega o áudio para não reiniciar.
-      updateActiveRows();
-      ensureQueueRendered(state.queuePos);
-      updateQueueActive();
-    } else {
-      state.queuePos = -1;
-      renderQueue();
-    }
+    restoreShuffleOrder(cur);
   }
+
+  updateShuffleUI();
+  refreshQueue();
   savePlayerState();
+}
+
+// restoreShuffleOrder devolve a fila à ordem de quando o aleatório foi ligado,
+// mantendo edições posteriores (faixas removidas não voltam; novas vão ao fim).
+function restoreShuffleOrder(cur) {
+  const base = state.shuffleBase;
+  state.shuffleBase = null;
+  if (!base || !base.length) return;
+  const order = new Map(base.map((t, i) => [t.id, i]));
+  const atual = new Map(state.queue.map((t, i) => [t.id, i]));
+  state.queue = state.queue.slice().sort((a, b) => {
+    const ia = order.has(a.id) ? order.get(a.id) : Number.MAX_SAFE_INTEGER;
+    const ib = order.has(b.id) ? order.get(b.id) : Number.MAX_SAFE_INTEGER;
+    if (ia !== ib) return ia - ib;
+    return (atual.get(a.id) || 0) - (atual.get(b.id) || 0);
+  });
+  if (cur) {
+    const pos = state.queue.findIndex((t) => t.id === cur.id);
+    if (pos >= 0) state.queuePos = pos;
+  }
 }
 
 function updateShuffleUI() {
@@ -1184,6 +1196,7 @@ function flushPlayerState() {
     localStorage.setItem(PLAYER_KEY, JSON.stringify({
       volume: audio.volume,
       shuffle: state.shuffle,
+      base: state.shuffleBase ? state.shuffleBase.map((t) => t.id) : null,
       queue: state.queue.map((t) => t.id),
       pos: state.queuePos,
     }));
@@ -1221,6 +1234,9 @@ function restorePlayerState() {
       audio.load();
       // Sem blob ainda: baixa em background sem bloquear o carregamento.
       if (!cached) prefetchTrack(cur);
+      if (Array.isArray(saved.base) && saved.base.length) {
+        state.shuffleBase = saved.base.map((id) => byId.get(id)).filter(Boolean);
+      }
       updateActiveRows();
       renderQueue();
     }
